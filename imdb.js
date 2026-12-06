@@ -5,6 +5,8 @@
     style.textContent = '.card__vote{display:none!important}.imdb-poster-badge{position:absolute;right:0.4em;bottom:0.4em;background:rgba(0,0,0,0.82);color:#f5c518;font-weight:700;font-size:0.85em;padding:0.15em 0.45em;border-radius:0.3em;z-index:10;pointer-events:none;line-height:1.2}';
     document.head.appendChild(style);
 
+    var queue = [];
+    var busy = false;
     var inProgress = {};
 
     function showBadge(view, rating) {
@@ -33,12 +35,7 @@
         return d;
     }
 
-    function detectType(d, cardEl) {
-        if (cardEl && cardEl.length) {
-            var badge = cardEl.find('.card__type').text().toLowerCase();
-            if (badge.indexOf('сериал') !== -1 || badge.indexOf('tv') !== -1) return 'tv';
-            if (badge.indexOf('фильм') !== -1 || badge.indexOf('movie') !== -1) return 'movie';
-        }
+    function detectType(d) {
         var full = findFullData(d);
         if (full.method === 'tv' || full.type === 'tv' || full.name || full.original_name || full.first_air_date || full.number_of_seasons) return 'tv';
         return 'movie';
@@ -57,13 +54,13 @@
 
     function applyAndSave(id, rating) {
         if (!rating || rating === 'N/A' || rating === '0.0') return;
-        var val = parseFloat(String(rating).replace(',', '.'));
+        var val = parseFloat(rating);
         if (isNaN(val) || val <= 0) return;
         var formatted = val.toFixed(1);
 
-        var c = Lampa.Storage.cache('imdb_poster_cache_v19', 1000, {});
+        var c = Lampa.Storage.cache('imdb_poster_cache_v11', 1000, {});
         c[String(id)] = formatted;
-        Lampa.Storage.set('imdb_poster_cache_v19', c);
+        Lampa.Storage.set('imdb_poster_cache_v11', c);
 
         $('.card').each(function () {
             var d = this.card_data || $(this).data('item') || $(this).data('card');
@@ -71,30 +68,16 @@
         });
     }
 
-    function readKnownRating(id, type) {
-        var c = Lampa.Storage.cache('imdb_poster_cache_v19', 1000, {});
+    function readKnownRating(id) {
+        var c = Lampa.Storage.cache('imdb_poster_cache_v11', 1000, {});
         if (c[String(id)]) return c[String(id)];
 
         var rtg = Lampa.Storage.get('rtg_ratings_cache', {});
-        var imdbCache = Lampa.Storage.get('rtg_imdb_cache', {});
-        var keys = [
-            'rtg_' + type + '_' + id,
-            'rtg_tv_' + id,
-            'rtg_movie_' + id
-        ];
+        var m = rtg['rtg_movie_' + id];
+        if (m && m.data && m.data.imdb_display) return m.data.imdb_display;
+        var t = rtg['rtg_tv_' + id];
+        if (t && t.data && t.data.imdb_display) return t.data.imdb_display;
 
-        var imTv = imdbCache['tv_' + id] && imdbCache['tv_' + id].imdb_id;
-        var imMv = imdbCache['movie_' + id] && imdbCache['movie_' + id].imdb_id;
-        if (imTv) keys.unshift('rtg_tv_' + imTv);
-        if (imMv) keys.unshift('rtg_movie_' + imMv);
-
-        for (var i = 0; i < keys.length; i++) {
-            var entry = rtg[keys[i]];
-            if (entry && entry.data && entry.data.imdb_display) {
-                var val = parseFloat(entry.data.imdb_display);
-                if (!isNaN(val) && val > 0) return val.toFixed(1);
-            }
-        }
         return null;
     }
 
@@ -109,35 +92,51 @@
         });
     }
 
-    function loadImdb(rawData, view, cardEl) {
-        if (!rawData || !rawData.id) return;
-        var data = findFullData(rawData);
-        var id = String(data.id);
-        var primaryType = detectType(data, cardEl);
-        var secondaryType = primaryType === 'tv' ? 'movie' : 'tv';
+    function nextTask() {
+        if (busy || !queue.length) return;
+        busy = true;
+        var task = queue.shift();
+        processTask(task, function () {
+            setTimeout(function () {
+                busy = false;
+                nextTask();
+            }, 100);
+        });
+    }
 
-        var known = readKnownRating(id, primaryType);
+    function processTask(task, done) {
+        var data = findFullData(task.data);
+        var view = task.view;
+        var cacheKey = String(data.id);
+        var key = Lampa.Storage.get('ratings_omdb_key', '');
+
+        var known = readKnownRating(cacheKey);
         if (known) {
             showBadge(view, known);
-            return;
+            delete inProgress[cacheKey];
+            return done();
         }
 
-        if (inProgress[id]) return;
-        var key = Lampa.Storage.get('ratings_omdb_key', '');
-        if (!key) return;
+        if (!key) {
+            delete inProgress[cacheKey];
+            return done();
+        }
 
-        inProgress[id] = true;
+        var primaryType = detectType(data);
+        var secondaryType = primaryType === 'tv' ? 'movie' : 'tv';
         var host = 'www.' + 'omdbapi' + '.com';
 
-        function queryOmdbById(imdbId, onFail) {
+        function finish() {
+            delete inProgress[cacheKey];
+            done();
+        }
+
+        function queryOmdbById(imdbId, onSuccess, onFail) {
             if (!imdbId) return onFail();
             var q = '?' + 'apikey=' + encodeURIComponent(key) + '&i=' + encodeURIComponent(imdbId);
             getJson('https://' + host + '/' + q, function (res) {
-                if (res && res.imdbRating && res.imdbRating !== 'N/A') {
-                    applyAndSave(data.id, res.imdbRating);
-                } else {
-                    onFail();
-                }
+                if (res && res.imdbRating && res.imdbRating !== 'N/A') onSuccess(res.imdbRating);
+                else onFail();
             }, onFail);
         }
 
@@ -147,18 +146,18 @@
             getJson(u1, function (res) {
                 var im = res && res.imdb_id;
                 if (im) {
-                    queryOmdbById(im, onFail);
+                    queryOmdbById(im, function (rating) { applyAndSave(data.id, rating); finish(); }, onFail);
                 } else {
                     getJson(u2, function (res2) {
                         var im2 = res2 && (res2.imdb_id || (res2.external_ids && res2.external_ids.imdb_id));
-                        if (im2) queryOmdbById(im2, onFail);
+                        if (im2) queryOmdbById(im2, function (rating) { applyAndSave(data.id, rating); finish(); }, onFail);
                         else onFail();
                     }, onFail);
                 }
             }, function () {
                 getJson(u2, function (res2) {
                     var im2 = res2 && (res2.imdb_id || (res2.external_ids && res2.external_ids.imdb_id));
-                    if (im2) queryOmdbById(im2, onFail);
+                    if (im2) queryOmdbById(im2, function (rating) { applyAndSave(data.id, rating); finish(); }, onFail);
                     else onFail();
                 }, onFail);
             });
@@ -170,30 +169,50 @@
             (imdbCache[secondaryType + '_' + data.id] && imdbCache[secondaryType + '_' + data.id].imdb_id);
 
         if (savedImdb) {
-            queryOmdbById(savedImdb, function () {
-                tryType(primaryType, function () { tryType(secondaryType, function () {}); });
+            queryOmdbById(savedImdb, function (rating) {
+                applyAndSave(data.id, rating);
+                finish();
+            }, function () {
+                tryType(primaryType, function () { tryType(secondaryType, finish); });
             });
         } else {
-            tryType(primaryType, function () { tryType(secondaryType, function () {}); });
+            tryType(primaryType, function () { tryType(secondaryType, finish); });
         }
+    }
+
+    function enqueue(data, view) {
+        if (!data || !data.id) return;
+        var cacheKey = String(data.id);
+        var known = readKnownRating(cacheKey);
+
+        if (known) {
+            showBadge(view, known);
+            return;
+        }
+        if (inProgress[cacheKey]) return;
+        inProgress[cacheKey] = true;
+        queue.push({ data: data, view: view });
+        nextTask();
     }
 
     Lampa.Listener.follow('full', function (e) {
         if ((e.type === 'complite' || e.type === 'complete') && e.data && e.data.movie) {
             var mov = e.data.movie;
-            var t = detectType(mov, null);
-            [700, 2000].forEach(function (delay) {
+            enqueue(mov, $());
+            [600, 1800, 3500].forEach(function (delay) {
                 setTimeout(function () {
-                    var known = readKnownRating(mov.id, t);
+                    var known = readKnownRating(mov.id);
                     if (known) {
                         applyAndSave(mov.id, known);
                         return;
                     }
-                    var act = Lampa.Activity.active();
-                    var render = (e.object && e.object.activity && e.object.activity.render()) || (act && act.activity && act.activity.render());
+                    var render = e.object && e.object.activity && e.object.activity.render();
                     if (!render) return;
-                    var txt = render.find('.rate--imdb > div').eq(0).text().trim();
-                    if (txt && !isNaN(parseFloat(txt)) && parseFloat(txt) > 0) applyAndSave(mov.id, txt);
+                    var el = render.find('.rate--imdb > div').eq(0);
+                    var txt = el.length ? el.text().trim() : '';
+                    if (txt && !isNaN(parseFloat(txt)) && parseFloat(txt) > 0) {
+                        applyAndSave(mov.id, txt);
+                    }
                 }, delay);
             });
         }
@@ -201,17 +220,15 @@
 
     setInterval(function () {
         $('.card').each(function () {
-            var cardEl = $(this);
-            var view = cardEl.find('.card__view');
-            var data = this.card_data || cardEl.data('item') || cardEl.data('card');
+            var view = $(this).find('.card__view');
+            var data = this.card_data || $(this).data('item') || $(this).data('card');
             if (!data || !data.id) return;
-            var type = detectType(data, cardEl);
-            var known = readKnownRating(data.id, type);
+            var known = readKnownRating(data.id);
             if (known) {
                 showBadge(view, known);
             } else if (!view.find('.imdb-poster-badge').length) {
-                loadImdb(data, view, cardEl);
+                enqueue(data, view);
             }
         });
-    }, 600);
+    }, 800);
 })();
