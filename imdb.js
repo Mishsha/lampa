@@ -10,6 +10,11 @@
     var inProgress = {};
     var byPoster = {};
     var byTitle = {};
+    var titleSearching = {};
+
+    function normTitle(s) {
+        return String(s || '').toLowerCase().replace(/\s+/g, ' ').trim();
+    }
 
     function indexItem(it) {
         if (!it || !it.id) return;
@@ -17,12 +22,13 @@
             var file = String(it.poster_path).split('?')[0].split('/').pop();
             if (file) byPoster[file] = it;
         }
-        var t = (it.title || it.name || '').toLowerCase().trim();
         var y = ((it.release_date || it.first_air_date || '') + '').slice(0, 4);
-        if (t) {
+        [it.title, it.name, it.original_title, it.original_name].forEach(function (rawT) {
+            var t = normTitle(rawT);
+            if (!t) return;
             if (y) byTitle[t + '_' + y] = it;
             if (!byTitle[t]) byTitle[t] = it;
-        }
+        });
     }
 
     function indexPayload(raw) {
@@ -30,13 +36,14 @@
             var obj = typeof raw === 'string' ? JSON.parse(raw) : raw;
             if (!obj || typeof obj !== 'object') return;
             if (Array.isArray(obj)) {
-                obj.forEach(indexItem);
+                obj.forEach(indexPayload);
                 return;
             }
-            if (Array.isArray(obj.results)) obj.results.forEach(indexItem);
-            if (Array.isArray(obj.items)) obj.items.forEach(indexItem);
-            if (obj.recommendations && Array.isArray(obj.recommendations.results)) obj.recommendations.results.forEach(indexItem);
-            if (obj.similar && Array.isArray(obj.similar.results)) obj.similar.results.forEach(indexItem);
+            if (obj.id && (obj.poster_path || obj.title || obj.name)) indexItem(obj);
+            if (Array.isArray(obj.results)) obj.results.forEach(indexPayload);
+            if (Array.isArray(obj.items)) obj.items.forEach(indexPayload);
+            if (obj.recommendations && Array.isArray(obj.recommendations.results)) obj.recommendations.results.forEach(indexPayload);
+            if (obj.similar && Array.isArray(obj.similar.results)) obj.similar.results.forEach(indexPayload);
         } catch (e) {}
     }
 
@@ -58,14 +65,10 @@
         }
 
         if (window.XMLHttpRequest && !XMLHttpRequest.prototype._imdbWrapped) {
-            var origOpen = XMLHttpRequest.prototype.open;
             var origSend = XMLHttpRequest.prototype.send;
-            XMLHttpRequest.prototype.open = function () {
-                return origOpen.apply(this, arguments);
-            };
             XMLHttpRequest.prototype.send = function () {
                 this.addEventListener('load', function () {
-                    if (this.responseText && this.responseText.indexOf('"results"') !== -1) {
+                    if (this.responseText && (this.responseText.indexOf('"poster_path"') !== -1 || this.responseText.indexOf('"results"') !== -1)) {
                         indexPayload(this.responseText);
                     }
                 });
@@ -103,6 +106,46 @@
         return d;
     }
 
+    function buildTmdbUrl(path, extraParams) {
+        var base = Lampa.TMDB.api(path);
+        var sep = base.indexOf('?') !== -1 ? '&' : '?';
+        if (base.indexOf('api_key=') === -1) {
+            base += sep + 'api_key=' + Lampa.TMDB.key();
+            sep = '&';
+        }
+        if (extraParams) base += sep + extraParams;
+        return base;
+    }
+
+    function searchCardByTitle(el, cardEl) {
+        var rawTitle = cardEl.find('.card__title').text();
+        var title = normTitle(rawTitle);
+        if (!title) return;
+        var age = cardEl.find('.card__age').text().trim().slice(0, 4);
+        var sKey = title + '_' + age;
+        if (titleSearching[sKey]) return;
+        titleSearching[sKey] = true;
+
+        var u = buildTmdbUrl('search/multi', 'language=ru&query=' + encodeURIComponent(rawTitle.trim()));
+        getJson(u, function (res) {
+            if (!res || !Array.isArray(res.results) || !res.results.length) return;
+            var best = null;
+            for (var i = 0; i < res.results.length; i++) {
+                var r = res.results[i];
+                if (!r || !r.id || r.media_type === 'person') continue;
+                var ry = ((r.release_date || r.first_air_date || '') + '').slice(0, 4);
+                if (age && ry === age) { best = r; break; }
+                if (!best) best = r;
+            }
+            if (best) {
+                indexItem(best);
+                el.card_data = best;
+                var view = cardEl.find('.card__view');
+                if (view.length) enqueue(best, view, cardEl);
+            }
+        });
+    }
+
     function resolveCardData(el, cardEl) {
         var data = el.card_data || cardEl.data('item') || cardEl.data('card');
         if (data && data.id) return data;
@@ -110,7 +153,7 @@
         var imgs = cardEl.find('img');
         for (var i = 0; i < imgs.length; i++) {
             var src = imgs[i].getAttribute('src') || imgs[i].getAttribute('data-src') || '';
-            if (src) {
+            if (src && src.indexOf('data:') !== 0) {
                 var file = src.split('?')[0].split('/').pop();
                 if (file && byPoster[file]) {
                     el.card_data = byPoster[file];
@@ -119,7 +162,7 @@
             }
         }
 
-        var title = cardEl.find('.card__title').text().toLowerCase().trim();
+        var title = normTitle(cardEl.find('.card__title').text());
         var age = cardEl.find('.card__age').text().trim().slice(0, 4);
         if (title) {
             var found = (age && byTitle[title + '_' + age]) || byTitle[title];
@@ -127,6 +170,7 @@
                 el.card_data = found;
                 return found;
             }
+            searchCardByTitle(el, cardEl);
         }
         return null;
     }
@@ -140,17 +184,6 @@
         var full = findFullData(d);
         if (full.method === 'tv' || full.type === 'tv' || full.media_type === 'tv' || full.name || full.original_name || full.first_air_date || full.number_of_seasons) return 'tv';
         return 'movie';
-    }
-
-    function buildTmdbUrl(path, extraParams) {
-        var base = Lampa.TMDB.api(path);
-        var sep = base.indexOf('?') !== -1 ? '&' : '?';
-        if (base.indexOf('api_key=') === -1) {
-            base += sep + 'api_key=' + Lampa.TMDB.key();
-            sep = '&';
-        }
-        if (extraParams) base += sep + extraParams;
-        return base;
     }
 
     function applyAndSave(id, rating) {
@@ -316,54 +349,12 @@
         pump();
     }
 
-    function bindRawCard(rawEl, data) {
-        if (!rawEl || !data || !data.id) return;
-        indexItem(data);
-        var el = $(rawEl);
-        if (!el.length) return;
-        el[0].card_data = data;
-        var view = el.find('.card__view');
-        if (view.length) enqueue(data, view, el);
-    }
-
-    function hookMaker() {
-        if (window.Lampa && Lampa.Maker && typeof Lampa.Maker.make === 'function' && !Lampa.Maker.make._imdbWrapped) {
-            var origMake = Lampa.Maker.make;
-            Lampa.Maker.make = function (name, data, params) {
-                var inst = origMake.apply(this, arguments);
-                if (name === 'Card' && inst && data && data.id) {
-                    indexItem(data);
-                    if (typeof inst.use === 'function') {
-                        inst.use({
-                            onCreate: function () {
-                                var raw = (this.render && this.render(true)) || this.html;
-                                if (raw) bindRawCard(raw, data);
-                            }
-                        });
-                    }
-                    var rawNow = (inst.render && inst.render(true)) || inst.html;
-                    if (rawNow) bindRawCard(rawNow, data);
-                }
-                return inst;
-            };
-            Lampa.Maker.make._imdbWrapped = true;
-        }
-    }
-
-    hookMaker();
-    setTimeout(hookMaker, 500);
-
     Lampa.Listener.follow('line', function (e) {
-        if (e.data && Array.isArray(e.data.results)) {
-            e.data.results.forEach(indexItem);
-        }
+        if (e.data) indexPayload(e.data);
         if (e.items && Array.isArray(e.items)) {
             e.items.forEach(function (it) {
                 if (!it) return;
-                var d = it.data || it;
-                if (d && d.id) indexItem(d);
-                var rawEl = (it.render && it.render(true)) || it.html || it.card;
-                if (d && rawEl) bindRawCard(rawEl, d);
+                indexItem(it.data || it);
             });
         }
     });
@@ -408,6 +399,6 @@
     }, 500);
 
     setTimeout(function () {
-        if (window.Lampa && Lampa.Noty) Lampa.Noty.show('IMDb постеры v24 загружен');
+        if (window.Lampa && Lampa.Noty) Lampa.Noty.show('IMDb постеры v25 загружен');
     }, 2000);
 })();
