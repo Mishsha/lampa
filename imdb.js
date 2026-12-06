@@ -10,64 +10,36 @@
     var inProgress = {};
 
     function showBadge(view, rating) {
-        if (!rating || rating === 'N/A' || !view || !view.length) return;
+        if (!rating || rating === 'N/A' || rating === '0.0' || !view || !view.length) return;
         if (view.find('.imdb-poster-badge').length) return;
         view.append('<div class="imdb-poster-badge">IMDb ' + rating + '</div>');
     }
 
-    function parseJson(res) {
-        if (typeof res === 'string') {
-            try { return JSON.parse(res); } catch (e) { return null; }
-        }
-        return res;
+    function readRtgCache(id) {
+        var rtg = Lampa.Storage.get('rtg_ratings_cache', {});
+        var m = rtg['rtg_movie_' + id];
+        if (m && m.data && m.data.imdb_display) return m.data.imdb_display;
+        var t = rtg['rtg_tv_' + id];
+        if (t && t.data && t.data.imdb_display) return t.data.imdb_display;
+
+        var c = Lampa.Storage.cache('imdb_poster_cache_v9', 1000, {});
+        return c[String(id)] || null;
     }
 
-    function findFullData(d) {
-        var fav = Lampa.Storage.get('favorite', {});
-        var list = (fav && Array.isArray(fav.card)) ? fav.card : [];
-        for (var i = 0; i < list.length; i++) {
-            if (list[i] && list[i].id == d.id) return list[i];
-        }
-        return d;
-    }
-
-    function detectType(d) {
-        var full = findFullData(d);
-        if (full.method === 'tv' || full.type === 'tv' || full.name || full.original_name || full.first_air_date || full.number_of_seasons) return 'tv';
-        return 'movie';
-    }
-
-    function buildTmdbUrl(path, extraParams) {
-        var base = Lampa.TMDB.api(path);
-        var sep = base.indexOf('?') !== -1 ? '&' : '?';
-        if (base.indexOf('api_key=') === -1) {
-            base += sep + 'api_key=' + Lampa.TMDB.key();
-            sep = '&';
-        }
-        if (extraParams) base += sep + extraParams;
-        return base;
-    }
-
-    function applyAndSave(id, rating) {
+    function saveCache(id, rating) {
         if (!rating || rating === 'N/A' || rating === '0.0') return;
-        var c = Lampa.Storage.cache('imdb_poster_cache_v8', 1000, {});
+        var c = Lampa.Storage.cache('imdb_poster_cache_v9', 1000, {});
         c[String(id)] = rating;
-        Lampa.Storage.set('imdb_poster_cache_v8', c);
+        Lampa.Storage.set('imdb_poster_cache_v9', c);
         $('.card').each(function () {
             var d = this.card_data || $(this).data('item') || $(this).data('card');
             if (d && d.id == id) showBadge($(this).find('.card__view'), rating);
         });
     }
 
-    function getJson(url, ok, err) {
-        var net = new Lampa.Reguest();
-        net.silent(url, function (raw) {
-            var data = parseJson(raw);
-            if (data) ok(data);
-            else if (err) err();
-        }, function () {
-            if (err) err();
-        });
+    function detectType(d) {
+        if (d.method === 'tv' || d.type === 'tv' || d.name || d.original_name || d.first_air_date || d.number_of_seasons) return 'tv';
+        return 'movie';
     }
 
     function nextTask() {
@@ -83,96 +55,86 @@
     }
 
     function processTask(task, done) {
-        var data = findFullData(task.data);
+        var data = task.data;
         var view = task.view;
-        var cacheKey = String(data.id);
+        var id = String(data.id);
         var key = Lampa.Storage.get('ratings_omdb_key', '');
 
+        var cached = readRtgCache(id);
+        if (cached) {
+            showBadge(view, cached);
+            delete inProgress[id];
+            return done();
+        }
         if (!key) {
-            delete inProgress[cacheKey];
+            delete inProgress[id];
             return done();
         }
 
-        var cache = Lampa.Storage.cache('imdb_poster_cache_v8', 1000, {});
-        if (cache[cacheKey]) {
-            showBadge(view, cache[cacheKey]);
-            delete inProgress[cacheKey];
-            return done();
-        }
-
-        var primaryType = detectType(data);
-        var secondaryType = primaryType === 'tv' ? 'movie' : 'tv';
+        var t1 = detectType(data);
+        var t2 = t1 === 'tv' ? 'movie' : 'tv';
+        var tmdbKey = Lampa.TMDB.key();
         var host = 'www.' + 'omdbapi' + '.com';
 
         function finish() {
-            delete inProgress[cacheKey];
+            delete inProgress[id];
             done();
         }
 
-        function queryOmdb(imdbId, onSuccess, onFail) {
-            if (!imdbId) return onFail();
+        function fetchOmdb(imdbId) {
+            if (!imdbId) return finish();
             var q = '?' + 'apikey=' + encodeURIComponent(key) + '&i=' + encodeURIComponent(imdbId);
-            getJson('https://' + host + '/' + q, function (res) {
-                if (res && res.imdbRating && res.imdbRating !== 'N/A') onSuccess(res.imdbRating);
-                else onFail();
-            }, onFail);
-        }
-
-        function tryType(t, onFail) {
-            var u1 = buildTmdbUrl(t + '/' + data.id + '/external_ids');
-            var u2 = buildTmdbUrl(t + '/' + data.id, 'append_to_response=external_ids');
-            getJson(u1, function (res) {
-                var im = res && res.imdb_id;
-                if (im) {
-                    queryOmdb(im, function (rating) { applyAndSave(data.id, rating); finish(); }, onFail);
-                } else {
-                    getJson(u2, function (res2) {
-                        var im2 = res2 && (res2.imdb_id || (res2.external_ids && res2.external_ids.imdb_id));
-                        if (im2) queryOmdb(im2, function (rating) { applyAndSave(data.id, rating); finish(); }, onFail);
-                        else onFail();
-                    }, onFail);
-                }
-            }, function () {
-                getJson(u2, function (res2) {
-                    var im2 = res2 && (res2.imdb_id || (res2.external_ids && res2.external_ids.imdb_id));
-                    if (im2) queryOmdb(im2, function (rating) { applyAndSave(data.id, rating); finish(); }, onFail);
-                    else onFail();
-                }, onFail);
-            });
-        }
-
-        if (data.imdb_id) {
-            queryOmdb(data.imdb_id, function (rating) {
-                applyAndSave(data.id, rating);
+            new Lampa.Reguest().silent('https://' + host + '/' + q, function (res) {
+                if (typeof res === 'string') { try { res = JSON.parse(res); } catch (e) {} }
+                if (res && res.imdbRating && res.imdbRating !== 'N/A') saveCache(id, res.imdbRating);
                 finish();
-            }, function () {
-                tryType(primaryType, function () { tryType(secondaryType, finish); });
-            });
-        } else {
-            tryType(primaryType, function () { tryType(secondaryType, finish); });
+            }, finish);
         }
+
+        var urls = [
+            'https://themoviedb.org' + t1 + '/' + id + '/external_ids?api_key=' + tmdbKey,
+            'https://themoviedb.org' + t2 + '/' + id + '/external_ids?api_key=' + tmdbKey,
+            Lampa.TMDB.api(t1 + '/' + id + '/external_ids?api_key=' + tmdbKey),
+            Lampa.TMDB.api(t2 + '/' + id + '/external_ids?api_key=' + tmdbKey)
+        ];
+
+        function tryNextUrl() {
+            var u = urls.shift();
+            if (!u) return finish();
+            var req = new Lampa.Reguest();
+            req.native(u, function (res) {
+                if (typeof res === 'string') { try { res = JSON.parse(res); } catch (e) {} }
+                if (res && res.imdb_id) fetchOmdb(res.imdb_id);
+                else tryNextUrl();
+            }, function () {
+                req.silent(u, function (res) {
+                    if (typeof res === 'string') { try { res = JSON.parse(res); } catch (e) {} }
+                    if (res && res.imdb_id) fetchOmdb(res.imdb_id);
+                    else tryNextUrl();
+                }, tryNextUrl);
+            });
+        }
+
+        var imdbCache = Lampa.Storage.get('rtg_imdb_cache', {});
+        var savedImdb = (imdbCache['movie_' + id] && imdbCache['movie_' + id].imdb_id) || (imdbCache['tv_' + id] && imdbCache['tv_' + id].imdb_id) || data.imdb_id;
+
+        if (savedImdb) fetchOmdb(savedImdb);
+        else tryNextUrl();
     }
 
     function enqueue(data, view) {
         if (!data || !data.id) return;
-        var cacheKey = String(data.id);
-        var cache = Lampa.Storage.cache('imdb_poster_cache_v8', 1000, {});
-
-        if (cache[cacheKey]) {
-            showBadge(view, cache[cacheKey]);
+        var id = String(data.id);
+        var cached = readRtgCache(id);
+        if (cached) {
+            showBadge(view, cached);
             return;
         }
-        if (inProgress[cacheKey]) return;
-        inProgress[cacheKey] = true;
+        if (inProgress[id]) return;
+        inProgress[id] = true;
         queue.push({ data: data, view: view });
         nextTask();
     }
-
-    Lampa.Listener.follow('full', function (e) {
-        if ((e.type === 'complite' || e.type === 'complete') && e.data && e.data.movie) {
-            enqueue(e.data.movie, $());
-        }
-    });
 
     setInterval(function () {
         $('.card').each(function () {
