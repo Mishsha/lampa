@@ -59,13 +59,13 @@
 
     function applyAndSave(id, rating) {
         if (!rating || rating === 'N/A' || rating === '0.0') return;
-        var val = parseFloat(rating);
+        var val = parseFloat(String(rating).replace(',', '.'));
         if (isNaN(val) || val <= 0) return;
         var formatted = val.toFixed(1);
 
-        var c = Lampa.Storage.cache('imdb_poster_cache_v21', 1000, {});
+        var c = Lampa.Storage.cache('imdb_poster_cache_v11', 1000, {});
         c[String(id)] = formatted;
-        Lampa.Storage.set('imdb_poster_cache_v21', c);
+        Lampa.Storage.set('imdb_poster_cache_v11', c);
 
         $('.card').each(function () {
             var d = this.card_data || $(this).data('item') || $(this).data('card');
@@ -73,10 +73,7 @@
         });
     }
 
-    function readKnownRating(id) {
-        var c = Lampa.Storage.cache('imdb_poster_cache_v21', 1000, {});
-        if (c[String(id)]) return c[String(id)];
-
+    function readRtgExact(id) {
         var rtg = Lampa.Storage.get('rtg_ratings_cache', {});
         var imdbCache = Lampa.Storage.get('rtg_imdb_cache', {});
         var keys = ['rtg_movie_' + id, 'rtg_tv_' + id];
@@ -85,8 +82,26 @@
 
         for (var i = 0; i < keys.length; i++) {
             var entry = rtg[keys[i]];
-            if (entry && entry.data && entry.data.imdb_display) return entry.data.imdb_display;
+            if (entry && entry.data && entry.data.imdb_display) {
+                var val = parseFloat(String(entry.data.imdb_display).replace(',', '.'));
+                if (!isNaN(val) && val > 0) return val.toFixed(1);
+            }
         }
+        return null;
+    }
+
+    function readKnownRating(id) {
+        var exact = readRtgExact(id);
+        if (exact) {
+            var c = Lampa.Storage.cache('imdb_poster_cache_v11', 1000, {});
+            if (c[String(id)] !== exact) {
+                c[String(id)] = exact;
+                Lampa.Storage.set('imdb_poster_cache_v11', c);
+            }
+            return exact;
+        }
+        var c2 = Lampa.Storage.cache('imdb_poster_cache_v11', 1000, {});
+        if (c2[String(id)]) return c2[String(id)];
         return null;
     }
 
@@ -210,9 +225,9 @@
             enqueue(mov, $(), null);
             [600, 1800, 3500].forEach(function (delay) {
                 setTimeout(function () {
-                    var known = readKnownRating(mov.id);
-                    if (known) {
-                        applyAndSave(mov.id, known);
+                    var exact = readRtgExact(mov.id);
+                    if (exact) {
+                        applyAndSave(mov.id, exact);
                         return;
                     }
                     var render = e.object && e.object.activity && e.object.activity.render();
