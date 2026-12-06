@@ -38,9 +38,10 @@
     }
 
     function applyAndSave(id, rating) {
-        var c = Lampa.Storage.cache('imdb_poster_cache_v6', 1000, {});
+        if (!rating || rating === 'N/A' || rating === '0.0') return;
+        var c = Lampa.Storage.cache('imdb_poster_cache_v7', 1000, {});
         c[String(id)] = rating;
-        Lampa.Storage.set('imdb_poster_cache_v6', c);
+        Lampa.Storage.set('imdb_poster_cache_v7', c);
         $('.card').each(function () {
             var d = this.card_data || $(this).data('item') || $(this).data('card');
             if (d && d.id == id) showBadge($(this).find('.card__view'), rating);
@@ -55,7 +56,7 @@
             else if (err) err();
         }, function () {
             if (err) err();
-        }, false, { dataType: 'json' });
+        });
     }
 
     function nextTask() {
@@ -81,7 +82,7 @@
             return done();
         }
 
-        var cache = Lampa.Storage.cache('imdb_poster_cache_v6', 1000, {});
+        var cache = Lampa.Storage.cache('imdb_poster_cache_v7', 1000, {});
         if (cache[cacheKey]) {
             showBadge(view, cache[cacheKey]);
             delete inProgress[cacheKey];
@@ -144,7 +145,7 @@
     function enqueue(data, view) {
         if (!data || !data.id) return;
         var cacheKey = String(data.id);
-        var cache = Lampa.Storage.cache('imdb_poster_cache_v6', 1000, {});
+        var cache = Lampa.Storage.cache('imdb_poster_cache_v7', 1000, {});
 
         if (cache[cacheKey]) {
             showBadge(view, cache[cacheKey]);
@@ -158,7 +159,15 @@
 
     Lampa.Listener.follow('full', function (e) {
         if ((e.type === 'complite' || e.type === 'complete') && e.data && e.data.movie) {
-            enqueue(e.data.movie, $());
+            var mov = e.data.movie;
+            enqueue(mov, $());
+            setTimeout(function () {
+                var render = e.object && e.object.activity && e.object.activity.render();
+                if (render) {
+                    var txt = render.find('.rate--imdb > div').eq(0).text().trim();
+                    if (txt && !isNaN(parseFloat(txt))) applyAndSave(mov.id, txt);
+                }
+            }, 1500);
         }
     });
 
