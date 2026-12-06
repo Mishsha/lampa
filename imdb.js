@@ -11,7 +11,11 @@
 
     function showBadge(view, rating) {
         if (!rating || rating === 'N/A' || rating === '0.0' || !view || !view.length) return;
-        if (view.find('.imdb-poster-badge').length) return;
+        var existing = view.find('.imdb-poster-badge');
+        if (existing.length) {
+            if (existing.text() !== 'IMDb ' + rating) existing.text('IMDb ' + rating);
+            return;
+        }
         view.append('<div class="imdb-poster-badge">IMDb ' + rating + '</div>');
     }
 
@@ -50,33 +54,41 @@
 
     function applyAndSave(id, rating) {
         if (!rating || rating === 'N/A' || rating === '0.0') return;
-        var c = Lampa.Storage.cache('imdb_poster_cache_v10', 1000, {});
-        c[String(id)] = rating;
-        Lampa.Storage.set('imdb_poster_cache_v10', c);
+        var val = parseFloat(rating);
+        if (isNaN(val) || val <= 0) return;
+        var formatted = val.toFixed(1);
+
+        var c = Lampa.Storage.cache('imdb_poster_cache_v11', 1000, {});
+        c[String(id)] = formatted;
+        Lampa.Storage.set('imdb_poster_cache_v11', c);
+
         $('.card').each(function () {
             var d = this.card_data || $(this).data('item') || $(this).data('card');
-            if (d && d.id == id) showBadge($(this).find('.card__view'), rating);
+            if (d && d.id == id) showBadge($(this).find('.card__view'), formatted);
         });
+    }
+
+    function readKnownRating(id) {
+        var c = Lampa.Storage.cache('imdb_poster_cache_v11', 1000, {});
+        if (c[String(id)]) return c[String(id)];
+
+        var rtg = Lampa.Storage.get('rtg_ratings_cache', {});
+        var m = rtg['rtg_movie_' + id];
+        if (m && m.data && m.data.imdb_display) return m.data.imdb_display;
+        var t = rtg['rtg_tv_' + id];
+        if (t && t.data && t.data.imdb_display) return t.data.imdb_display;
+
+        return null;
     }
 
     function getJson(url, ok, err) {
         var net = new Lampa.Reguest();
-        net.native(url, function (raw) {
+        net.silent(url, function (raw) {
             var data = parseJson(raw);
             if (data) ok(data);
-            else {
-                net.silent(url, function (raw2) {
-                    var data2 = parseJson(raw2);
-                    if (data2) ok(data2);
-                    else if (err) err();
-                }, function () { if (err) err(); });
-            }
+            else if (err) err();
         }, function () {
-            net.silent(url, function (raw2) {
-                var data2 = parseJson(raw2);
-                if (data2) ok(data2);
-                else if (err) err();
-            }, function () { if (err) err(); });
+            if (err) err();
         });
     }
 
@@ -98,14 +110,14 @@
         var cacheKey = String(data.id);
         var key = Lampa.Storage.get('ratings_omdb_key', '');
 
-        if (!key) {
+        var known = readKnownRating(cacheKey);
+        if (known) {
+            showBadge(view, known);
             delete inProgress[cacheKey];
             return done();
         }
 
-        var cache = Lampa.Storage.cache('imdb_poster_cache_v10', 1000, {});
-        if (cache[cacheKey]) {
-            showBadge(view, cache[cacheKey]);
+        if (!key) {
             delete inProgress[cacheKey];
             return done();
         }
@@ -125,20 +137,6 @@
             getJson('https://' + host + '/' + q, function (res) {
                 if (res && res.imdbRating && res.imdbRating !== 'N/A') onSuccess(res.imdbRating);
                 else onFail();
-            }, onFail);
-        }
-
-        function queryOmdbByTitle(onFail) {
-            var title = data.original_name || data.original_title;
-            if (!title) return onFail();
-            var q = '?' + 'apikey=' + encodeURIComponent(key) + '&t=' + encodeURIComponent(title);
-            getJson('https://' + host + '/' + q, function (res) {
-                if (res && res.imdbRating && res.imdbRating !== 'N/A') {
-                    applyAndSave(data.id, res.imdbRating);
-                    finish();
-                } else {
-                    onFail();
-                }
             }, onFail);
         }
 
@@ -165,29 +163,30 @@
             });
         }
 
-        if (data.imdb_id) {
-            queryOmdbById(data.imdb_id, function (rating) {
+        var imdbCache = Lampa.Storage.get('rtg_imdb_cache', {});
+        var savedImdb = data.imdb_id ||
+            (imdbCache[primaryType + '_' + data.id] && imdbCache[primaryType + '_' + data.id].imdb_id) ||
+            (imdbCache[secondaryType + '_' + data.id] && imdbCache[secondaryType + '_' + data.id].imdb_id);
+
+        if (savedImdb) {
+            queryOmdbById(savedImdb, function (rating) {
                 applyAndSave(data.id, rating);
                 finish();
             }, function () {
-                tryType(primaryType, function () {
-                    tryType(secondaryType, function () { queryOmdbByTitle(finish); });
-                });
+                tryType(primaryType, function () { tryType(secondaryType, finish); });
             });
         } else {
-            tryType(primaryType, function () {
-                tryType(secondaryType, function () { queryOmdbByTitle(finish); });
-            });
+            tryType(primaryType, function () { tryType(secondaryType, finish); });
         }
     }
 
     function enqueue(data, view) {
         if (!data || !data.id) return;
         var cacheKey = String(data.id);
-        var cache = Lampa.Storage.cache('imdb_poster_cache_v10', 1000, {});
+        var known = readKnownRating(cacheKey);
 
-        if (cache[cacheKey]) {
-            showBadge(view, cache[cacheKey]);
+        if (known) {
+            showBadge(view, known);
             return;
         }
         if (inProgress[cacheKey]) return;
@@ -200,14 +199,19 @@
         if ((e.type === 'complite' || e.type === 'complete') && e.data && e.data.movie) {
             var mov = e.data.movie;
             enqueue(mov, $());
-            [800, 2500].forEach(function (delay) {
+            [600, 1800, 3500].forEach(function (delay) {
                 setTimeout(function () {
+                    var known = readKnownRating(mov.id);
+                    if (known) {
+                        applyAndSave(mov.id, known);
+                        return;
+                    }
                     var render = e.object && e.object.activity && e.object.activity.render();
                     if (!render) return;
                     var el = render.find('.rate--imdb > div').eq(0);
                     var txt = el.length ? el.text().trim() : '';
                     if (txt && !isNaN(parseFloat(txt)) && parseFloat(txt) > 0) {
-                        applyAndSave(mov.id, parseFloat(txt).toFixed(1));
+                        applyAndSave(mov.id, txt);
                     }
                 }, delay);
             });
@@ -217,9 +221,14 @@
     setInterval(function () {
         $('.card').each(function () {
             var view = $(this).find('.card__view');
-            if (view.find('.imdb-poster-badge').length) return;
             var data = this.card_data || $(this).data('item') || $(this).data('card');
-            if (data && data.id) enqueue(data, view);
+            if (!data || !data.id) return;
+            var known = readKnownRating(data.id);
+            if (known) {
+                showBadge(view, known);
+            } else if (!view.find('.imdb-poster-badge').length) {
+                enqueue(data, view);
+            }
         });
     }, 800);
 })();
