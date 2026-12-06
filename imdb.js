@@ -6,7 +6,7 @@
     document.head.appendChild(style);
 
     var queue = [];
-    var busy = false;
+    var active = 0;
     var inProgress = {};
 
     function showBadge(view, rating) {
@@ -37,24 +37,12 @@
 
     function detectType(d, cardEl) {
         if (cardEl && cardEl.length) {
-            var badge = cardEl.find('.card__type').text().toLowerCase();
-            if (badge.indexOf('сериал') !== -1 || badge.indexOf('tv') !== -1) return 'tv';
-            if (badge.indexOf('фильм') !== -1 || badge.indexOf('movie') !== -1) return 'movie';
+            var txt = cardEl.text().toLowerCase();
+            if (txt.indexOf('сериал') !== -1) return 'tv';
         }
         var full = findFullData(d);
         if (full.method === 'tv' || full.type === 'tv' || full.name || full.original_name || full.first_air_date || full.number_of_seasons) return 'tv';
         return 'movie';
-    }
-
-    function buildTmdbUrl(path, extraParams) {
-        var base = Lampa.TMDB.api(path);
-        var sep = base.indexOf('?') !== -1 ? '&' : '?';
-        if (base.indexOf('api_key=') === -1) {
-            base += sep + 'api_key=' + Lampa.TMDB.key();
-            sep = '&';
-        }
-        if (extraParams) base += sep + extraParams;
-        return base;
     }
 
     function applyAndSave(id, rating) {
@@ -63,9 +51,9 @@
         if (isNaN(val) || val <= 0) return;
         var formatted = val.toFixed(1);
 
-        var c = Lampa.Storage.cache('imdb_poster_cache_v13', 1000, {});
+        var c = Lampa.Storage.cache('imdb_poster_cache_v14', 1000, {});
         c[String(id)] = formatted;
-        Lampa.Storage.set('imdb_poster_cache_v13', c);
+        Lampa.Storage.set('imdb_poster_cache_v14', c);
 
         $('.card').each(function () {
             var d = this.card_data || $(this).data('item') || $(this).data('card');
@@ -74,7 +62,7 @@
     }
 
     function readKnownRating(id, type) {
-        var c = Lampa.Storage.cache('imdb_poster_cache_v13', 1000, {});
+        var c = Lampa.Storage.cache('imdb_poster_cache_v14', 1000, {});
         if (c[String(id)]) return c[String(id)];
 
         var rtg = Lampa.Storage.get('rtg_ratings_cache', {});
@@ -102,35 +90,24 @@
 
     function getJson(url, ok, err) {
         var net = new Lampa.Reguest();
-        net.native(url, function (raw) {
+        net.silent(url, function (raw) {
             var data = parseJson(raw);
             if (data) ok(data);
-            else {
-                net.silent(url, function (raw2) {
-                    var data2 = parseJson(raw2);
-                    if (data2) ok(data2);
-                    else if (err) err();
-                }, function () { if (err) err(); });
-            }
+            else if (err) err();
         }, function () {
-            net.silent(url, function (raw2) {
-                var data2 = parseJson(raw2);
-                if (data2) ok(data2);
-                else if (err) err();
-            }, function () { if (err) err(); });
+            if (err) err();
         });
     }
 
-    function nextTask() {
-        if (busy || !queue.length) return;
-        busy = true;
-        var task = queue.shift();
-        processTask(task, function () {
-            setTimeout(function () {
-                busy = false;
-                nextTask();
-            }, 80);
-        });
+    function pump() {
+        while (active < 2 && queue.length) {
+            active++;
+            var task = queue.shift();
+            processTask(task, function () {
+                active--;
+                pump();
+            });
+        }
     }
 
     function processTask(task, done) {
@@ -170,8 +147,8 @@
         }
 
         function fetchByType(t, onFail) {
-            var u1 = buildTmdbUrl(t + '/' + data.id + '/external_ids');
-            var u2 = buildTmdbUrl(t + '/' + data.id, 'append_to_response=external_ids');
+            var u1 = Lampa.TMDB.api(t + '/' + data.id + '/external_ids?api_key=' + Lampa.TMDB.key());
+            var u2 = Lampa.TMDB.api(t + '/' + data.id + '?api_key=' + Lampa.TMDB.key() + '&append_to_response=external_ids');
             getJson(u1, function (res) {
                 var im = res && res.imdb_id;
                 if (im) {
@@ -222,7 +199,7 @@
         if (inProgress[cacheKey]) return;
         inProgress[cacheKey] = true;
         queue.push({ data: data, view: view, type: type });
-        nextTask();
+        pump();
     }
 
     Lampa.Listener.follow('full', function (e) {
