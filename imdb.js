@@ -28,7 +28,9 @@
 
         function fetchOmdb(imdbId) {
             if (!imdbId) return;
-            var url = 'https://www.' + 'omdbapi.com' + encodeURIComponent(key) + '&i=' + encodeURIComponent(imdbId);
+            var host = 'www.' + 'omdbapi' + '.com';
+            var query = '?' + 'apikey=' + encodeURIComponent(key) + '&i=' + encodeURIComponent(imdbId);
+            var url = 'https://' + host + '/' + query;
             net.silent(url, function (res) {
                 var c = Lampa.Storage.cache('imdb_poster_cache', 1000, {});
                 if (res && res.imdbRating && res.imdbRating !== 'N/A') {
