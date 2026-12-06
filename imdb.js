@@ -15,6 +15,13 @@
         view.append('<div class="imdb-poster-badge">IMDb ' + rating + '</div>');
     }
 
+    function parseJson(res) {
+        if (typeof res === 'string') {
+            try { return JSON.parse(res); } catch (e) { return null; }
+        }
+        return res;
+    }
+
     function findFullData(d) {
         var fav = Lampa.Storage.get('favorite', {});
         var list = (fav && Array.isArray(fav.card)) ? fav.card : [];
@@ -30,21 +37,25 @@
         return 'movie';
     }
 
-    function applyAndSave(data, cacheKey, rating) {
-        var c = Lampa.Storage.cache('imdb_poster_cache_v5', 1000, {});
-        c[cacheKey] = rating;
-        Lampa.Storage.set('imdb_poster_cache_v5', c);
+    function applyAndSave(id, rating) {
+        var c = Lampa.Storage.cache('imdb_poster_cache_v6', 1000, {});
+        c[String(id)] = rating;
+        Lampa.Storage.set('imdb_poster_cache_v6', c);
         $('.card').each(function () {
             var d = this.card_data || $(this).data('item') || $(this).data('card');
-            if (d && d.id == data.id) showBadge($(this).find('.card__view'), rating);
+            if (d && d.id == id) showBadge($(this).find('.card__view'), rating);
         });
     }
 
-    function reqJson(url, ok, err) {
+    function getJson(url, ok, err) {
         var net = new Lampa.Reguest();
-        net.native(url, ok, function () {
-            net.silent(url, ok, err || function () {});
-        });
+        net.silent(url, function (raw) {
+            var data = parseJson(raw);
+            if (data) ok(data);
+            else if (err) err();
+        }, function () {
+            if (err) err();
+        }, false, { dataType: 'json' });
     }
 
     function nextTask() {
@@ -55,14 +66,14 @@
             setTimeout(function () {
                 busy = false;
                 nextTask();
-            }, 120);
+            }, 100);
         });
     }
 
     function processTask(task, done) {
         var data = findFullData(task.data);
         var view = task.view;
-        var cacheKey = task.cacheKey;
+        var cacheKey = String(data.id);
         var key = Lampa.Storage.get('ratings_omdb_key', '');
 
         if (!key) {
@@ -70,7 +81,7 @@
             return done();
         }
 
-        var cache = Lampa.Storage.cache('imdb_poster_cache_v5', 1000, {});
+        var cache = Lampa.Storage.cache('imdb_poster_cache_v6', 1000, {});
         if (cache[cacheKey]) {
             showBadge(view, cache[cacheKey]);
             delete inProgress[cacheKey];
@@ -86,49 +97,54 @@
             done();
         }
 
-        function queryOmdbById(imdbId, onSuccess, onFail) {
+        function queryOmdb(imdbId, onSuccess, onFail) {
             if (!imdbId) return onFail();
             var q = '?' + 'apikey=' + encodeURIComponent(key) + '&i=' + encodeURIComponent(imdbId);
-            reqJson('https://' + host + '/' + q, function (res) {
+            getJson('https://' + host + '/' + q, function (res) {
                 if (res && res.imdbRating && res.imdbRating !== 'N/A') onSuccess(res.imdbRating);
                 else onFail();
             }, onFail);
         }
 
         function tryType(t, onFail) {
-            var url = Lampa.TMDB.api(t + '/' + data.id + '/external_ids?api_key=' + Lampa.TMDB.key());
-            reqJson(url, function (res) {
-                if (res && res.imdb_id) {
-                    queryOmdbById(res.imdb_id, function (rating) {
-                        applyAndSave(data, cacheKey, rating);
-                        finish();
-                    }, onFail);
+            var u1 = Lampa.TMDB.api(t + '/' + data.id + '/external_ids?api_key=' + Lampa.TMDB.key());
+            var u2 = Lampa.TMDB.api(t + '/' + data.id + '?api_key=' + Lampa.TMDB.key() + '&append_to_response=external_ids');
+            getJson(u1, function (res) {
+                var im = res && res.imdb_id;
+                if (im) {
+                    queryOmdb(im, function (rating) { applyAndSave(data.id, rating); finish(); }, onFail);
                 } else {
-                    onFail();
+                    getJson(u2, function (res2) {
+                        var im2 = res2 && (res2.imdb_id || (res2.external_ids && res2.external_ids.imdb_id));
+                        if (im2) queryOmdb(im2, function (rating) { applyAndSave(data.id, rating); finish(); }, onFail);
+                        else onFail();
+                    }, onFail);
                 }
-            }, onFail);
+            }, function () {
+                getJson(u2, function (res2) {
+                    var im2 = res2 && (res2.imdb_id || (res2.external_ids && res2.external_ids.imdb_id));
+                    if (im2) queryOmdb(im2, function (rating) { applyAndSave(data.id, rating); finish(); }, onFail);
+                    else onFail();
+                }, onFail);
+            });
         }
 
         if (data.imdb_id) {
-            queryOmdbById(data.imdb_id, function (rating) {
-                applyAndSave(data, cacheKey, rating);
+            queryOmdb(data.imdb_id, function (rating) {
+                applyAndSave(data.id, rating);
                 finish();
             }, function () {
-                tryType(primaryType, function () {
-                    tryType(secondaryType, finish);
-                });
+                tryType(primaryType, function () { tryType(secondaryType, finish); });
             });
         } else {
-            tryType(primaryType, function () {
-                tryType(secondaryType, finish);
-            });
+            tryType(primaryType, function () { tryType(secondaryType, finish); });
         }
     }
 
     function enqueue(data, view) {
         if (!data || !data.id) return;
         var cacheKey = String(data.id);
-        var cache = Lampa.Storage.cache('imdb_poster_cache_v5', 1000, {});
+        var cache = Lampa.Storage.cache('imdb_poster_cache_v6', 1000, {});
 
         if (cache[cacheKey]) {
             showBadge(view, cache[cacheKey]);
@@ -136,9 +152,15 @@
         }
         if (inProgress[cacheKey]) return;
         inProgress[cacheKey] = true;
-        queue.push({ data: data, view: view, cacheKey: cacheKey });
+        queue.push({ data: data, view: view });
         nextTask();
     }
+
+    Lampa.Listener.follow('full', function (e) {
+        if ((e.type === 'complite' || e.type === 'complete') && e.data && e.data.movie) {
+            enqueue(e.data.movie, $());
+        }
+    });
 
     setInterval(function () {
         $('.card').each(function () {
@@ -147,5 +169,5 @@
             var data = this.card_data || $(this).data('item') || $(this).data('card');
             if (data && data.id) enqueue(data, view);
         });
-    }, 900);
+    }, 800);
 })();
