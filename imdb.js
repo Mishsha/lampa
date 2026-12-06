@@ -63,9 +63,9 @@
         if (isNaN(val) || val <= 0) return;
         var formatted = val.toFixed(1);
 
-        var c = Lampa.Storage.cache('imdb_poster_cache_v12', 1000, {});
+        var c = Lampa.Storage.cache('imdb_poster_cache_v13', 1000, {});
         c[String(id)] = formatted;
-        Lampa.Storage.set('imdb_poster_cache_v12', c);
+        Lampa.Storage.set('imdb_poster_cache_v13', c);
 
         $('.card').each(function () {
             var d = this.card_data || $(this).data('item') || $(this).data('card');
@@ -74,7 +74,7 @@
     }
 
     function readKnownRating(id, type) {
-        var c = Lampa.Storage.cache('imdb_poster_cache_v12', 1000, {});
+        var c = Lampa.Storage.cache('imdb_poster_cache_v13', 1000, {});
         if (c[String(id)]) return c[String(id)];
 
         var rtg = Lampa.Storage.get('rtg_ratings_cache', {});
@@ -102,12 +102,22 @@
 
     function getJson(url, ok, err) {
         var net = new Lampa.Reguest();
-        net.silent(url, function (raw) {
+        net.native(url, function (raw) {
             var data = parseJson(raw);
             if (data) ok(data);
-            else if (err) err();
+            else {
+                net.silent(url, function (raw2) {
+                    var data2 = parseJson(raw2);
+                    if (data2) ok(data2);
+                    else if (err) err();
+                }, function () { if (err) err(); });
+            }
         }, function () {
-            if (err) err();
+            net.silent(url, function (raw2) {
+                var data2 = parseJson(raw2);
+                if (data2) ok(data2);
+                else if (err) err();
+            }, function () { if (err) err(); });
         });
     }
 
@@ -119,18 +129,19 @@
             setTimeout(function () {
                 busy = false;
                 nextTask();
-            }, 100);
+            }, 80);
         });
     }
 
     function processTask(task, done) {
         var data = findFullData(task.data);
         var view = task.view;
-        var type = task.type;
+        var primaryType = task.type;
+        var secondaryType = primaryType === 'tv' ? 'movie' : 'tv';
         var cacheKey = String(data.id);
         var key = Lampa.Storage.get('ratings_omdb_key', '');
 
-        var known = readKnownRating(cacheKey, type);
+        var known = readKnownRating(cacheKey, primaryType);
         if (known) {
             showBadge(view, known);
             delete inProgress[cacheKey];
@@ -183,17 +194,18 @@
 
         var imdbCache = Lampa.Storage.get('rtg_imdb_cache', {});
         var savedImdb = data.imdb_id ||
-            (imdbCache[type + '_' + data.id] && imdbCache[type + '_' + data.id].imdb_id);
+            (imdbCache[primaryType + '_' + data.id] && imdbCache[primaryType + '_' + data.id].imdb_id) ||
+            (imdbCache[secondaryType + '_' + data.id] && imdbCache[secondaryType + '_' + data.id].imdb_id);
 
         if (savedImdb) {
             queryOmdbById(savedImdb, function (rating) {
                 applyAndSave(data.id, rating);
                 finish();
             }, function () {
-                fetchByType(type, finish);
+                fetchByType(primaryType, function () { fetchByType(secondaryType, finish); });
             });
         } else {
-            fetchByType(type, finish);
+            fetchByType(primaryType, function () { fetchByType(secondaryType, finish); });
         }
     }
 
@@ -252,5 +264,5 @@
                 enqueue(data, view, cardEl);
             }
         });
-    }, 800);
+    }, 600);
 })();
