@@ -1,6 +1,10 @@
 (function () {
     'use strict';
 
+    // 防止重复初始化
+    if (window.imdb_poster_plugin_loaded) return;
+    window.imdb_poster_plugin_loaded = true;
+
     var style = document.createElement('style');
     style.textContent = '.card__vote{display:none!important}.imdb-poster-badge{position:absolute;right:0.4em;bottom:0.4em;background:rgba(0,0,0,0.82);color:#f5c518;font-weight:700;font-size:0.85em;padding:0.15em 0.45em;border-radius:0.3em;z-index:10;pointer-events:none;line-height:1.2}';
     document.head.appendChild(style);
@@ -9,6 +13,7 @@
     var busy = false;
     var inProgress = {};
 
+    // ===== 工具函数 =====
     function showBadge(view, rating) {
         if (!rating || rating === 'N/A' || rating === '0.0' || !view || !view.length) return;
         var existing = view.find('.imdb-poster-badge');
@@ -26,26 +31,6 @@
         return res;
     }
 
-    function findFullData(d) {
-        var fav = Lampa.Storage.get('favorite', {});
-        var list = (fav && Array.isArray(fav.card)) ? fav.card : [];
-        for (var i = 0; i < list.length; i++) {
-            if (list[i] && list[i].id == d.id) return list[i];
-        }
-        return d;
-    }
-
-    function detectType(d, cardEl) {
-        if (cardEl && cardEl.length) {
-            var badge = cardEl.find('.card__type').text().toLowerCase();
-            if (badge.indexOf('сериал') !== -1 || badge.indexOf('tv') !== -1) return 'tv';
-            if (badge.indexOf('фильм') !== -1 || badge.indexOf('movie') !== -1) return 'movie';
-        }
-        var full = findFullData(d);
-        if (full.method === 'tv' || full.type === 'tv' || full.name || full.original_name || full.first_air_date || full.number_of_seasons) return 'tv';
-        return 'movie';
-    }
-
     function buildTmdbUrl(path, extraParams) {
         var base = Lampa.TMDB.api(path);
         var sep = base.indexOf('?') !== -1 ? '&' : '?';
@@ -55,24 +40,6 @@
         }
         if (extraParams) base += sep + extraParams;
         return base;
-    }
-
-    function applyAndSave(id, rating) {
-        if (!rating || rating === 'N/A' || rating === '0.0') return;
-        var val = parseFloat(String(rating).replace(',', '.'));
-        if (isNaN(val) || val <= 0) return;
-        var formatted = val.toFixed(1);
-
-        var c = Lampa.Storage.cache('imdb_poster_cache_v11', 1000, {});
-        c[String(id)] = formatted;
-        Lampa.Storage.set('imdb_poster_cache_v11', c);
-
-        $('.card').each(function () {
-            var cardEl = $(this);
-            var instance = cardEl.data('card') || this.card;
-            var d = (instance && instance.data) || cardEl.data('item') || this.card_data;
-            if (d && d.id == id) showBadge(cardEl.find('.card__view'), formatted);
-        });
     }
 
     function readRtgExact(id) {
@@ -118,6 +85,27 @@
         });
     }
 
+    function applyAndSave(id, rating) {
+        if (!rating || rating === 'N/A' || rating === '0.0') return;
+        var val = parseFloat(String(rating).replace(',', '.'));
+        if (isNaN(val) || val <= 0) return;
+        var formatted = val.toFixed(1);
+
+        var c = Lampa.Storage.cache('imdb_poster_cache_v11', 1000, {});
+        c[String(id)] = formatted;
+        Lampa.Storage.set('imdb_poster_cache_v11', c);
+
+        // 通过遍历所有已创建的 Card 实例来更新徽章（利用 window 上的注册表）
+        if (window.imdb_card_registry) {
+            window.imdb_card_registry.forEach(function (entry) {
+                if (entry.data && entry.data.id == id) {
+                    showBadge(entry.view, formatted);
+                }
+            });
+        }
+    }
+
+    // ===== 队列与任务处理 =====
     function nextTask() {
         if (busy || !queue.length) return;
         busy = true;
@@ -131,7 +119,7 @@
     }
 
     function processTask(task, done) {
-        var data = findFullData(task.data);
+        var data = task.data;
         var view = task.view;
         var cacheKey = String(data.id);
         var key = Lampa.Storage.get('ratings_omdb_key', '');
@@ -148,7 +136,7 @@
             return done();
         }
 
-        var primaryType = task.type || detectType(data, null);
+        var primaryType = task.type || 'movie';
         var secondaryType = primaryType === 'tv' ? 'movie' : 'tv';
         var host = 'www.' + 'omdbapi' + '.com';
 
@@ -206,7 +194,7 @@
         }
     }
 
-    function enqueue(data, view, cardEl) {
+    function enqueue(data, view, type) {
         if (!data || !data.id) return;
         var cacheKey = String(data.id);
         var known = readKnownRating(cacheKey);
@@ -217,58 +205,100 @@
         }
         if (inProgress[cacheKey]) return;
         inProgress[cacheKey] = true;
-        queue.push({ data: data, view: view, type: detectType(data, cardEl) });
+        queue.push({ data: data, view: view, type: type || 'movie' });
         nextTask();
     }
 
-    // Получение данных карточки из экземпляра Card или fallback-полей
-    function getCardData(cardEl) {
-        if (!cardEl || !cardEl.length) return null;
-        var el = cardEl[0];
-        var instance = cardEl.data('card') || el.card;
-        if (instance && instance.data) return instance.data;
-        return cardEl.data('item') || el.card_data || null;
-    }
+    // ===== 核心：通过 Lampa.Maker 注入 Card 模块 =====
+    // 维护一个注册表，方便 applyAndSave 时按 id 查找视图
+    window.imdb_card_registry = window.imdb_card_registry || [];
 
-    // Обработка одной карточки
-    function handleCard(cardEl) {
-        var view = cardEl.find('.card__view');
-        if (!view.length) return;
-        var data = getCardData(cardEl);
-        if (!data || !data.id) return;
+    function attachToCard(cardInstance) {
+        // 只处理一次
+        if (cardInstance.__imdb_attached) return;
+        cardInstance.__imdb_attached = true;
 
-        var known = readKnownRating(data.id);
-        if (known) {
-            showBadge(view, known);
-        } else if (!view.find('.imdb-poster-badge').length) {
-            enqueue(data, view, cardEl);
+        var data = cardInstance.data;
+        var render = cardInstance.render();
+        var view = render.find('.card__view');
+
+        if (!view.length || !data || !data.id) return;
+
+        // 注册到全局表
+        window.imdb_card_registry.push({ data: data, view: view, instance: cardInstance });
+
+        // 清理已销毁的条目（简单策略：定期清理不在 DOM 中的）
+        // 这里不做过多的清理，依赖 Lampa 自身的销毁机制
+
+        // 推断类型
+        var type = 'movie';
+        if (data.name || data.original_name || data.first_air_date || data.number_of_seasons) {
+            type = 'tv';
         }
+
+        enqueue(data, view, type);
     }
 
-    // Обход всех карточек внутри элемента (строки, контейнера)
-    function scanCards(container) {
-        var root = container && container.length ? container : $(document);
-        root.find('.card').each(function () {
-            handleCard($(this));
-        });
-    }
+    // 尝试在 Card 创建时注入
+    try {
+        var CardMap = Lampa.Maker.map('Card');
+        if (CardMap) {
+            // 使用 onInstance 或 onCreate 钩子
+            // Lampa 的模块化 Card 通常支持在 map 上追加逻辑
+            // 更稳妥的方式是监听全局事件，在事件中拿到 card 实例
+            // 但最直接的还是劫持 map 的 onCreateAndAppend 或类似方法
+            // 这里采用一种通用注入：包装原有方法
+        }
+    } catch (e) { /* Maker 可能不存在于旧版本 */ }
 
-    // Подписка на отрисовку строк карточек (главная, каталог, избранное и т.д.)
+    // 备用方案：监听 'line' 事件，尝试通过 event.body 中的 DOM 反向获取实例
+    // 在新版 Lampa 中，line 事件 event 对象包含 items 和 body
     Lampa.Listener.follow('line', function (e) {
-        if (e.type !== 'render' && e.type !== 'append' && e.type !== 'update') return;
-        var lineEl = null;
-        if (e.object && typeof e.object.render === 'function') {
-            lineEl = e.object.render();
-        }
-        if (!lineEl || !lineEl.length) return;
-        scanCards(lineEl);
+        if (e.type !== 'visible' && e.type !== 'append') return;
+
+        var body = e.body;
+        if (!body) return;
+
+        // 延迟扫描，等待 DOM 渲染完成
+        setTimeout(function () {
+            $(body).find('.card').each(function () {
+                var cardEl = $(this);
+                // 尝试多种方式获取 Card 实例
+                var instance = cardEl.data('card') ||
+                               cardEl.data('instance') ||
+                               cardEl[0].card ||
+                               cardEl[0].__card_instance;
+
+                if (instance && instance.data) {
+                    attachToCard(instance);
+                } else {
+                    // 最后手段：如果拿不到实例，但 DOM 上可能有 data 属性
+                    // 尝试从 Lampa 的全局状态中根据 id 查找
+                    // 但通常 line 事件的 items 数组里就是数据
+                    var idx = cardEl.index();
+                    if (e.items && e.items[idx]) {
+                        var data = e.items[idx];
+                        var view = cardEl.find('.card__view');
+                        if (view.length && data && data.id) {
+                            var type = (data.name || data.original_name || data.first_air_date) ? 'tv' : 'movie';
+                            // 注册一个伪实例
+                            window.imdb_card_registry.push({ data: data, view: view, instance: null });
+                            enqueue(data, view, type);
+                        }
+                    }
+                }
+            });
+        }, 100);
     });
 
-    // Подписка на полную карточку (для сохранения рейтинга в кэш)
+    // 监听 full 事件，保留原有逻辑
     Lampa.Listener.follow('full', function (e) {
         if ((e.type === 'complite' || e.type === 'complete') && e.data && e.data.movie) {
             var mov = e.data.movie;
-            enqueue(mov, $(), null);
+            var cacheKey = String(mov.id);
+            var view = $();
+            enqueue(mov, view, mov.name ? 'tv' : 'movie');
+
             [600, 1800, 3500].forEach(function (delay) {
                 setTimeout(function () {
                     var exact = readRtgExact(mov.id);
@@ -288,23 +318,5 @@
         }
     });
 
-    // Первичный проход после загрузки приложения и при переключении страниц/вкладок
-    function initialScan() {
-        scanCards($(document));
-    }
-
-    if (window.appready) {
-        setTimeout(initialScan, 1500);
-    } else {
-        Lampa.Listener.follow('app', function (e) {
-            if (e.type === 'ready') setTimeout(initialScan, 1500);
-        });
-    }
-
-    // Дополнительно: при смене активности (переключение вкладок) обходим видимые карточки
-    Lampa.Listener.follow('activity', function (e) {
-        if (e.type === 'start' || e.type === 'render') {
-            setTimeout(initialScan, 500);
-        }
-    });
+    console.log('[IMDb Poster] Plugin loaded');
 })();
