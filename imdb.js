@@ -51,9 +51,9 @@
         if (isNaN(val) || val <= 0) return;
         var formatted = val.toFixed(1);
 
-        var c = Lampa.Storage.cache('imdb_poster_cache_v14', 1000, {});
+        var c = Lampa.Storage.cache('imdb_poster_cache_v15', 1000, {});
         c[String(id)] = formatted;
-        Lampa.Storage.set('imdb_poster_cache_v14', c);
+        Lampa.Storage.set('imdb_poster_cache_v15', c);
 
         $('.card').each(function () {
             var d = this.card_data || $(this).data('item') || $(this).data('card');
@@ -62,7 +62,7 @@
     }
 
     function readKnownRating(id, type) {
-        var c = Lampa.Storage.cache('imdb_poster_cache_v14', 1000, {});
+        var c = Lampa.Storage.cache('imdb_poster_cache_v15', 1000, {});
         if (c[String(id)]) return c[String(id)];
 
         var rtg = Lampa.Storage.get('rtg_ratings_cache', {});
@@ -90,17 +90,27 @@
 
     function getJson(url, ok, err) {
         var net = new Lampa.Reguest();
-        net.silent(url, function (raw) {
+        net.native(url, function (raw) {
             var data = parseJson(raw);
             if (data) ok(data);
-            else if (err) err();
+            else {
+                net.silent(url, function (raw2) {
+                    var data2 = parseJson(raw2);
+                    if (data2) ok(data2);
+                    else if (err) err();
+                }, function () { if (err) err(); });
+            }
         }, function () {
-            if (err) err();
+            net.silent(url, function (raw2) {
+                var data2 = parseJson(raw2);
+                if (data2) ok(data2);
+                else if (err) err();
+            }, function () { if (err) err(); });
         });
     }
 
     function pump() {
-        while (active < 2 && queue.length) {
+        while (active < 3 && queue.length) {
             active++;
             var task = queue.shift();
             processTask(task, function () {
