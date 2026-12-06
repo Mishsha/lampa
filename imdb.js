@@ -6,7 +6,7 @@
     document.head.appendChild(style);
 
     var queue = [];
-    var busy = false;
+    var active = 0;
     var inProgress = {};
 
     function showBadge(view, rating) {
@@ -116,16 +116,15 @@
         });
     }
 
-    function nextTask() {
-        if (busy || !queue.length) return;
-        busy = true;
-        var task = queue.shift();
-        processTask(task, function () {
-            setTimeout(function () {
-                busy = false;
-                nextTask();
-            }, 100);
-        });
+    function pump() {
+        while (active < 5 && queue.length) {
+            active++;
+            var task = queue.shift();
+            processTask(task, function () {
+                active--;
+                pump();
+            });
+        }
     }
 
     function processTask(task, done) {
@@ -216,8 +215,45 @@
         if (inProgress[cacheKey]) return;
         inProgress[cacheKey] = true;
         queue.push({ data: data, view: view, type: detectType(data, cardEl) });
-        nextTask();
+        pump();
     }
+
+    function bindCardElement(el, data) {
+        if (!el || !el.length || !data || !data.id) return;
+        el[0].card_data = data;
+        var view = el.find('.card__view');
+        if (view.length) enqueue(data, view, el);
+    }
+
+    if (window.Lampa && Lampa.Card) {
+        var OrigCard = Lampa.Card;
+        Lampa.Card = function (data, params) {
+            var inst = new OrigCard(data, params);
+            try {
+                var el = inst.render ? inst.render() : null;
+                if (el && el.length && data && data.id) bindCardElement(el, data);
+            } catch (e) {}
+            return inst;
+        };
+        Lampa.Card.prototype = OrigCard.prototype;
+    }
+
+    Lampa.Listener.follow('card', function (e) {
+        if (e.data && e.data.id) {
+            var el = e.object && e.object.render ? e.object.render() : (e.card || null);
+            if (el && el.length) bindCardElement(el, e.data);
+        }
+    });
+
+    Lampa.Listener.follow('line', function (e) {
+        if (e.type === 'append' && e.items) {
+            e.items.forEach(function (it) {
+                if (!it || !it.data) return;
+                var el = it.render ? it.render() : (it.card || null);
+                if (el && el.length) bindCardElement(el, it.data);
+            });
+        }
+    });
 
     Lampa.Listener.follow('full', function (e) {
         if ((e.type === 'complite' || e.type === 'complete') && e.data && e.data.movie) {
@@ -255,5 +291,5 @@
                 enqueue(data, view, cardEl);
             }
         });
-    }, 800);
+    }, 600);
 })();
