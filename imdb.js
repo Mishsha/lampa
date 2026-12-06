@@ -31,45 +31,14 @@
             if (!obj || typeof obj !== 'object') return;
             if (Array.isArray(obj.results)) obj.results.forEach(indexItem);
             if (Array.isArray(obj.items)) obj.items.forEach(indexItem);
-            if (obj.recommendations && Array.isArray(obj.recommendations.results)) {
-                obj.recommendations.results.forEach(indexItem);
-            }
-            if (obj.similar && Array.isArray(obj.similar.results)) {
-                obj.similar.results.forEach(indexItem);
-            }
+            if (obj.recommendations && Array.isArray(obj.recommendations.results)) obj.recommendations.results.forEach(indexItem);
+            if (obj.similar && Array.isArray(obj.similar.results)) obj.similar.results.forEach(indexItem);
         } catch (e) {}
     }
 
-    if (window.XMLHttpRequest) {
-        var origOpen = XMLHttpRequest.prototype.open;
-        var origSend = XMLHttpRequest.prototype.send;
-        XMLHttpRequest.prototype.open = function (method, url) {
-            this._lampaUrl = url;
-            return origOpen.apply(this, arguments);
-        };
-        XMLHttpRequest.prototype.send = function () {
-            this.addEventListener('load', function () {
-                if (this.responseText && this.responseText.indexOf('"results"') !== -1) {
-                    indexPayload(this.responseText);
-                }
-            });
-            return origSend.apply(this, arguments);
-        };
-    }
-
-    if (window.fetch) {
-        var origFetch = window.fetch;
-        window.fetch = function () {
-            return origFetch.apply(this, arguments).then(function (res) {
-                try {
-                    res.clone().text().then(function (txt) {
-                        if (txt && txt.indexOf('"results"') !== -1) indexPayload(txt);
-                    });
-                } catch (e) {}
-                return res;
-            });
-        };
-    }
+    $(document).ajaxSuccess(function (event, xhr, settings, data) {
+        indexPayload(data || (xhr && xhr.responseText));
+    });
 
     function showBadge(view, rating) {
         if (!rating || rating === 'N/A' || rating === '0.0' || !view || !view.length) return;
@@ -296,6 +265,7 @@
 
     function enqueue(data, view, cardEl) {
         if (!data || !data.id) return;
+        indexItem(data);
         var cacheKey = String(data.id);
         var known = readKnownRating(cacheKey);
 
@@ -309,10 +279,70 @@
         pump();
     }
 
+    function bindRawCard(rawEl, data) {
+        if (!rawEl || !data || !data.id) return;
+        indexItem(data);
+        var el = $(rawEl);
+        if (!el.length) return;
+        el[0].card_data = data;
+        var view = el.find('.card__view');
+        if (view.length) enqueue(data, view, el);
+    }
+
+    function hookLampa() {
+        if (window.Lampa && Lampa.Maker && Lampa.Maker.map) {
+            try {
+                var cardMap = Lampa.Maker.map('Card');
+                if (cardMap && cardMap.Card && !cardMap.Card._imdbHooked) {
+                    cardMap.Card._imdbHooked = true;
+                    ['onCreate', 'onBuild', 'onVisible'].forEach(function (fnName) {
+                        if (typeof cardMap.Card[fnName] === 'function') {
+                            var orig = cardMap.Card[fnName];
+                            cardMap.Card[fnName] = function () {
+                                var res = orig.apply(this, arguments);
+                                if (this.data && this.html) bindRawCard(this.html, this.data);
+                                return res;
+                            };
+                        }
+                    });
+                }
+            } catch (e) {}
+        }
+
+        if (window.Lampa && Lampa.Card && !Lampa.Card._imdbHooked) {
+            try {
+                var OrigCard = Lampa.Card;
+                Lampa.Card = function (data, params) {
+                    var inst = new OrigCard(data, params);
+                    try {
+                        var rawEl = (inst.render && inst.render(true)) || inst.html;
+                        if (rawEl && data && data.id) bindRawCard(rawEl, data);
+                    } catch (e) {}
+                    return inst;
+                };
+                Lampa.Card.prototype = OrigCard.prototype;
+                Lampa.Card._imdbHooked = true;
+            } catch (e) {}
+        }
+    }
+
+    hookLampa();
+    setTimeout(hookLampa, 1000);
+
+    Lampa.Listener.follow('card', function (e) {
+        var d = e.data || (e.object && e.object.data);
+        var rawEl = (e.object && e.object.render && e.object.render(true)) || (e.object && e.object.html) || e.card;
+        if (d && rawEl) bindRawCard(rawEl, d);
+    });
+
     Lampa.Listener.follow('line', function (e) {
         if (e.items && Array.isArray(e.items)) {
             e.items.forEach(function (it) {
-                if (it && it.data) indexItem(it.data);
+                if (!it) return;
+                var d = it.data || it;
+                if (d && d.id) indexItem(d);
+                var rawEl = (it.render && it.render(true)) || it.html || it.card;
+                if (d && rawEl) bindRawCard(rawEl, d);
             });
         }
     });
@@ -320,7 +350,6 @@
     Lampa.Listener.follow('full', function (e) {
         if ((e.type === 'complite' || e.type === 'complete') && e.data && e.data.movie) {
             var mov = e.data.movie;
-            indexItem(mov);
             enqueue(mov, $(), null);
             [600, 1800, 3500].forEach(function (delay) {
                 setTimeout(function () {
@@ -355,4 +384,8 @@
             }
         });
     }, 500);
+
+    setTimeout(function () {
+        if (window.Lampa && Lampa.Noty) Lampa.Noty.show('IMDb постеры v23 загружен');
+    }, 2000);
 })();
