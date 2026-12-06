@@ -11,16 +11,22 @@
         view.append('<div class="imdb-poster-badge">IMDb ' + rating + '</div>');
     }
 
+    function detectType(d) {
+        if (d.method === 'tv' || d.type === 'tv' || d.name || d.original_name || d.first_air_date || d.number_of_seasons) return 'tv';
+        return 'movie';
+    }
+
     function loadImdb(data, view) {
         var key = Lampa.Storage.get('ratings_omdb_key', '');
         if (!key || !data || !data.id) return;
 
-        var type = (data.name || data.first_air_date) ? 'tv' : 'movie';
+        var type = detectType(data);
+        var altType = type === 'tv' ? 'movie' : 'tv';
         var cacheKey = type + '_' + data.id;
-        var cache = Lampa.Storage.cache('imdb_poster_cache', 1000, {});
+        var cache = Lampa.Storage.cache('imdb_poster_cache_v2', 1000, {});
 
         if (cache[cacheKey]) {
-            if (cache[cacheKey] !== 'none') showBadge(view, cache[cacheKey]);
+            showBadge(view, cache[cacheKey]);
             return;
         }
 
@@ -32,25 +38,26 @@
             var query = '?' + 'apikey=' + encodeURIComponent(key) + '&i=' + encodeURIComponent(imdbId);
             var url = 'https://' + host + '/' + query;
             net.silent(url, function (res) {
-                var c = Lampa.Storage.cache('imdb_poster_cache', 1000, {});
                 if (res && res.imdbRating && res.imdbRating !== 'N/A') {
+                    var c = Lampa.Storage.cache('imdb_poster_cache_v2', 1000, {});
                     c[cacheKey] = res.imdbRating;
-                    Lampa.Storage.set('imdb_poster_cache', c);
+                    Lampa.Storage.set('imdb_poster_cache_v2', c);
                     showBadge(view, res.imdbRating);
-                } else {
-                    c[cacheKey] = 'none';
-                    Lampa.Storage.set('imdb_poster_cache', c);
                 }
             });
         }
 
-        if (data.imdb_id) {
-            fetchOmdb(data.imdb_id);
-        } else {
-            net.silent(Lampa.TMDB.api(type + '/' + data.id + '/external_ids?api_key=' + Lampa.TMDB.key()), function (res) {
+        function findId(t, fallback) {
+            net.silent(Lampa.TMDB.api(t + '/' + data.id + '/external_ids?api_key=' + Lampa.TMDB.key()), function (res) {
                 if (res && res.imdb_id) fetchOmdb(res.imdb_id);
+                else if (fallback) findId(fallback, null);
+            }, function () {
+                if (fallback) findId(fallback, null);
             });
         }
+
+        if (data.imdb_id) fetchOmdb(data.imdb_id);
+        else findId(type, altType);
     }
 
     setInterval(function () {
