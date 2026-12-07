@@ -1,8 +1,8 @@
 (function () {
     'use strict';
 
-    if (window.imdb_ultimate_fix_loaded) return;
-    window.imdb_ultimate_fix_loaded = true;
+    if (window.imdb_ultimate_fix_v2_loaded) return;
+    window.imdb_ultimate_fix_v2_loaded = true;
 
     // ===== 1. СТИЛИ =====
     var style = document.createElement('style');
@@ -30,6 +30,22 @@
             pointer-events: none;
             line-height: 1.2;
         }
+
+        /* Стиль для нашего рейтинга внутри карточки */
+        .custom-imdb-rate {
+            display: inline-flex;
+            align-items: center;
+            background: rgba(245, 197, 24, 0.15);
+            border: 1px solid #f5c518;
+            color: #f5c518;
+            border-radius: 4px;
+            padding: 2px 8px;
+            font-size: 0.9em;
+            font-weight: bold;
+            margin-right: 10px;
+            vertical-align: middle;
+        }
+        .custom-imdb-rate span { margin-left: 4px; color: #fff; }
     `;
     document.head.appendChild(style);
 
@@ -37,7 +53,7 @@
     var busy = false;
     var inProgress = {};
 
-    // ===== 2. ФУНКЦИИ (из вашего рабочего Код.txt) =====
+    // ===== 2. ФУНКЦИИ =====
     function showBadge(view, rating) {
         if (!rating || rating === 'N/A' || rating === '0.0' || !view || !view.length) return;
         var existing = view.find('.imdb-poster-badge');
@@ -250,7 +266,7 @@
         nextTask();
     }
 
-    // ===== 3. МАГИЯ: Заставляем Lampa отдавать данные карточек =====
+    // ===== 3. ПАТЧ КАРТОЧЕК =====
     function patchCard() {
         if (!Lampa.Card || !Lampa.Card.prototype) {
             setTimeout(patchCard, 500);
@@ -266,7 +282,7 @@
                 if (this.data && this.render) {
                     var el = this.render()[0];
                     if (el) {
-                        el.card_data = this.data; // <--- ВОТ ОНО! Записываем данные в DOM
+                        el.card_data = this.data; // Прокидываем данные в DOM
                     }
                 }
             } catch (e) {}
@@ -274,59 +290,61 @@
         };
     }
 
-    // ===== 4. РЕНДЕР ВНУТРИ КАРТОЧКИ (Замена TMDB на IMDb) =====
+    // ===== 4. РЕНДЕР ВНУТРИ КАРТОЧКИ (Улучшенный) =====
     function renderInside(movie, render, rating) {
         if (!rating || !render) return;
         
-        var rateBox = render.find('.full-start__rate');
-        // Если Лампы скрыла блок рейтингов из-за отсутствия TMDB — создаем его сами
-        if (!rateBox.length) {
-            rateBox = $('<div class="full-start__rate" style="margin-bottom: 15px; display: flex;"></div>');
-            var genres = render.find('.full-start__info');
-            if (genres.length) {
-                genres.before(rateBox);
-            } else {
-                render.find('.full-start__title').after(rateBox);
-            }
+        // Если уже вставили — просто обновляем цифру
+        var existing = render.find('.custom-imdb-rate');
+        if (existing.length) {
+            existing.find('span').text(rating);
+            return;
         }
+
+        // Создаем красивый бейдж
+        var html = '<div class="custom-imdb-rate">IMDb <span>' + rating + '</span></div>';
         
-        rateBox.find('.rate--imdb-custom').remove();
-        
-        // Вставляем наш бейдж, копируя стиль оригинального IMDb
-        var html = '<div class="rate--imdb rate--imdb-custom" style="display: flex; align-items: center; margin-right: 15px;">' +
-                   '<span class="rate--imdb__title" style="color: #f5c518; font-weight: bold; margin-right: 5px;">IMDb</span>' +
-                   '<span class="rate--imdb__value" style="font-weight: bold;">' + rating + '</span>' +
-                   '</div>';
-        rateBox.prepend(html);
+        // Ищем, куда вставить. Блок с годом/страной есть почти всегда.
+        var infoBox = render.find('.full-start__info');
+        var tagBox = render.find('.full-start__tags');
+
+        if (infoBox.length) {
+            infoBox.prepend(html);
+        } else if (tagBox.length) {
+            tagBox.before(html);
+        } else {
+            // Крайний случай — вставляем прямо под названием
+            render.find('.full-start__title').after(html);
+        }
     }
 
-    // ===== 5. ОТСЛЕЖИВАНИЕ ОТКРЫТИЯ КАРТОЧКИ =====
+    // ===== 5. ОТКРЫТИЕ КАРТОЧКИ =====
     Lampa.Listener.follow('full', function (e) {
         if ((e.type === 'complite' || e.type === 'complete') && e.data && e.data.movie) {
             var mov = e.data.movie;
             var render = e.object && e.object.activity && e.object.activity.render();
             if (!render) return;
 
+            // Пытаемся взять из кэша
             var known = readKnownRating(mov.id);
             if (known) {
                 renderInside(mov, render, known);
-            } else {
-                // Если рейтинга нет, запускаем скачивание
-                enqueue(mov, $(), null);
-                
-                // Ждем, пока скачается, и вставляем в карточку
-                var attempts = 0;
-                var timer = setInterval(function() {
-                    attempts++;
-                    var r = readKnownRating(mov.id);
-                    if (r) {
-                        clearInterval(timer);
-                        renderInside(mov, render, r);
-                    } else if (attempts > 30) { // Ждем максимум 15 секунд
-                        clearInterval(timer);
-                    }
-                }, 500);
             }
+
+            // В любом случае запускаем проверку/скачивание
+            enqueue(mov, $(), null);
+
+            // И ждем, пока скачается, чтобы вставить (если не было в кэше)
+            var attempts = 0;
+            var timer = setInterval(function() {
+                attempts++;
+                var r = readKnownRating(mov.id);
+                if (r) {
+                    renderInside(mov, render, r);
+                    // Не прерываем таймер сразу, чтобы подхватить, если Лампы перерисует экран
+                }
+                if (attempts > 40) clearInterval(timer); // Ждем максимум 20 секунд
+            }, 500);
         }
     });
 
@@ -337,7 +355,6 @@
         Lampa.Listener.follow('app', function (e) {
             if (e.type === 'ready') {
                 patchCard();
-                // Принудительно скармливаем данные уже отрисованным карточкам
                 setTimeout(function() {
                     $('.card').each(function() {
                         var inst = $(this).data('card') || this.card;
@@ -350,8 +367,7 @@
         });
     }
 
-    // ===== 7. ВАШ РАБОЧИЙ ИНТЕРВАЛ =====
-    // Теперь он будет находить данные везде, потому что мы их туда записали!
+    // ===== 7. ИНТЕРВАЛ ДЛЯ ПОСТЕРОВ =====
     setInterval(function () {
         $('.card').each(function () {
             var cardEl = $(this);
