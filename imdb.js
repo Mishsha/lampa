@@ -70,7 +70,6 @@
         c[String(id)] = formatted;
         Lampa.Storage.set('imdb_poster_cache_v11', c);
 
-        // Обновляем бейджи на всех видимых карточках с этим id
         $('.card').each(function () {
             var cardEl = $(this);
             var inst = cardEl.data('card') || this.card;
@@ -226,54 +225,54 @@
     }
 
     // ================================================================
-    // ГЛАВНОЕ ДОПОЛНЕНИЕ: загрузка listener-extensions.js и подписка на 'card'
+    // Подписка на событие 'card' (через listener-extensions.js)
     // ================================================================
-    function loadListenerExtensions(cb) {
-        if (window.lampa_listener_extensions) { cb(); return; }
-        var s = document.createElement('script');
-        s.src = 'https://levende.github.io/lampa-plugins/listener-extensions.js';
-        s.onload = function () {
-            // Ждём установки флага (файл ставит его не мгновенно)
-            var tries = 0;
-            var t = setInterval(function () {
-                tries++;
-                if (window.lampa_listener_extensions || tries > 20) {
-                    clearInterval(t);
-                    cb();
-                }
-            }, 100);
-        };
-        s.onerror = function () { cb(); };
-        document.head.appendChild(s);
-    }
+    var cardListenerAttached = false;
 
-    function startCardListener() {
-        loadListenerExtensions(function () {
-            Lampa.Listener.follow('card', function (e) {
-                if (e.type !== 'build' || !e.object) return;
-                var card = e.object; // Это экземпляр Card
-                if (!card.data || !card.data.id) return;
-                var view = card.render().find('.card__view');
-                if (view.length) {
-                    enqueue(card.data, view, card.render());
-                }
-            });
+    function attachCardListener() {
+        if (cardListenerAttached) return;
+        cardListenerAttached = true;
 
-            // На случай, если карточки уже отрисованы до подписки (например, при перезагрузке плагина)
-            setTimeout(function () {
-                $('.card').each(function () {
-                    var inst = $(this).data('card') || this.card;
-                    if (inst && inst.data) {
-                        var v = inst.render().find('.card__view');
-                        if (v.length) enqueue(inst.data, v, inst.render());
-                    }
-                });
-            }, 800);
+        Lampa.Listener.follow('card', function (e) {
+            if (e.type !== 'build' || !e.object) return;
+            var card = e.object;
+            if (!card.data || !card.data.id) return;
+            var view = card.render().find('.card__view');
+            if (view.length) {
+                enqueue(card.data, view, card.render());
+            }
         });
     }
 
+    function loadListenerExtensionsAndAttach() {
+        if (window.lampa_listener_extensions) {
+            attachCardListener();
+            return;
+        }
+
+        var s = document.createElement('script');
+        s.src = 'https://levende.github.io/lampa-plugins/listener-extensions.js';
+        s.onload = function () {
+            var tries = 0;
+            var t = setInterval(function () {
+                tries++;
+                if (window.lampa_listener_extensions) {
+                    clearInterval(t);
+                    attachCardListener();
+                } else if (tries > 30) {
+                    clearInterval(t);
+                    attachCardListener();
+                }
+            }, 100);
+        };
+        s.onerror = function () {
+            setTimeout(attachCardListener, 1000);
+        };
+        document.head.appendChild(s);
+    }
+
     // ================================================================
-    // Старая логика (оставлена как есть для «Избранного» и карточки)
+    // Старая логика для полной карточки (внутри фильма)
     // ================================================================
     Lampa.Listener.follow('full', function (e) {
         if ((e.type === 'complite' || e.type === 'complete') && e.data && e.data.movie) {
@@ -298,12 +297,13 @@
         }
     });
 
-    // Ваш старый setInterval — он нужен для «Избранного» и как страховка
+    // ================================================================
+    // Старый setInterval (страховка для «Избранного» и уже отрисованных карточек)
+    // ================================================================
     setInterval(function () {
         $('.card').each(function () {
             var cardEl = $(this);
             var view = cardEl.find('.card__view');
-            // Пытаемся получить данные так же, как в рабочем Код.txt
             var data = this.card_data || cardEl.data('item') || cardEl.data('card');
             if (!data || !data.id) return;
             var known = readKnownRating(data.id);
@@ -316,13 +316,51 @@
     }, 800);
 
     // ================================================================
-    // Запуск
+    // Запуск: загрузка расширения и подписка как можно раньше
     // ================================================================
     if (window.appready) {
-        startCardListener();
+        loadListenerExtensionsAndAttach();
     } else {
+        loadListenerExtensionsAndAttach();
+
         Lampa.Listener.follow('app', function (e) {
-            if (e.type === 'ready') startCardListener();
+            if (e.type === 'ready') {
+                attachCardListener();
+            }
         });
     }
+
+    // Страховка: обработать уже существующие карточки через 2 секунды
+    setTimeout(function () {
+        $('.card').each(function () {
+            var cardEl = $(this);
+            var inst = cardEl.data('card') || this.card;
+            if (inst && inst.data && inst.data.id) {
+                var v = inst.render().find('.card__view');
+                if (v.length && !v.find('.imdb-poster-badge').length) {
+                    enqueue(inst.data, v, inst.render());
+                }
+            }
+        });
+    }, 2000);
+
+    // При смене экрана — проверяем новые карточки
+    Lampa.Listener.follow('activity', function (e) {
+        if (e.type !== 'start') return;
+        setTimeout(function () {
+            $('.card').each(function () {
+                var cardEl = $(this);
+                var inst = cardEl.data('card') || this.card;
+                if (!inst || !inst.data || !inst.data.id) return;
+                var v = inst.render().find('.card__view');
+                if (!v.length) return;
+                var cached = readKnownRating(inst.data.id);
+                if (cached) {
+                    showBadge(v, cached);
+                } else if (!v.find('.imdb-poster-badge').length) {
+                    enqueue(inst.data, v, inst.render());
+                }
+            });
+        }, 600);
+    });
 })();
