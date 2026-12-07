@@ -1,19 +1,14 @@
 (function () {
     'use strict';
 
-    if (window.imdb_final_master_loaded) return;
-    window.imdb_final_master_loaded = true;
+    if (window.imdb_safe_loader_loaded) return;
+    window.imdb_safe_loader_loaded = true;
 
     // ===== 1. СТИЛИ =====
     var style = document.createElement('style');
     style.textContent = `
-        /* Скрываем стандартный рейтинг на постерах */
         .card__vote { display: none !important; }
-        
-        /* Скрываем стандартные рейтинги внутри карточки */
         .rate--tmdb, .rate--lampa, .rate--kp { display: none !important; }
-
-        /* Наш бейдж на постере */
         .imdb-poster-badge {
             position: absolute;
             right: 0.4em;
@@ -28,8 +23,6 @@
             pointer-events: none;
             line-height: 1.2;
         }
-
-        /* Наш бейдж внутри карточки */
         .imdb-custom-inside {
             display: inline-flex;
             align-items: center;
@@ -43,9 +36,7 @@
             margin-right: 10px;
             vertical-align: middle;
         }
-        .imdb-custom-inside svg {
-            width: 16px; height: 16px; margin-right: 5px; fill: #f5c518;
-        }
+        .imdb-custom-inside svg { width: 16px; height: 16px; margin-right: 5px; fill: #f5c518; }
     `;
     document.head.appendChild(style);
 
@@ -53,7 +44,7 @@
     var busy = false;
     var inProgress = {};
 
-    // ===== 2. БАЗОВЫЕ ФУНКЦИИ (Из вашего рабочего кода) =====
+    // ===== 2. БАЗОВЫЕ ФУНКЦИИ =====
     function showBadge(view, rating) {
         if (!rating || rating === 'N/A' || rating === '0.0' || !view || !view.length) return;
         var existing = view.find('.imdb-poster-badge');
@@ -107,7 +98,6 @@
         c[String(id)] = formatted;
         Lampa.Storage.set('imdb_poster_cache_v11', c);
 
-        // Обновляем постеры
         $('.card').each(function () {
             var cardEl = $(this);
             var inst = cardEl.data('card') || this.card;
@@ -115,11 +105,8 @@
             if (d && d.id == id) showBadge(cardEl.find('.card__view'), formatted);
         });
 
-        // Обновляем открытую карточку, если она есть
         var openRender = $('.full-start').last();
-        if (openRender.length) {
-            injectInside(openRender, formatted);
-        }
+        if (openRender.length) injectInside(openRender, formatted);
     }
 
     function readRtgExact(id) {
@@ -242,97 +229,110 @@
         nextTask();
     }
 
-    // ===== 3. МАГИЯ: Запись данных в DOM =====
-    function patchCard() {
-        if (!Lampa.Card || !Lampa.Card.prototype) { setTimeout(patchCard, 500); return; }
-        var originalBuild = Lampa.Card.prototype.build;
-        if (originalBuild.__imdb_patched) return;
-        originalBuild.__imdb_patched = true;
-
-        Lampa.Card.prototype.build = function () {
-            var result = originalBuild.apply(this, arguments);
-            try {
-                if (this.data && this.render) {
-                    var el = this.render()[0];
-                    if (el) el.card_data = this.data;
+    // ===== 3. БЕЗОПАСНАЯ ЗАГРУЗКА LISTENER-EXTENSIONS =====
+    function loadListenerExtensions(callback) {
+        if (window.lampa_listener_extensions) {
+            callback();
+            return;
+        }
+        var script = document.createElement('script');
+        script.src = 'https://levende.github.io/lampa-plugins/listener-extensions.js';
+        script.onload = function () {
+            var tries = 0;
+            var timer = setInterval(function () {
+                tries++;
+                if (window.lampa_listener_extensions || tries > 30) {
+                    clearInterval(timer);
+                    callback();
                 }
-            } catch (e) {}
-            return result;
+            }, 100);
         };
+        script.onerror = function () {
+            // Если не загрузилось, все равно пробуем (возможно, кэш)
+            setTimeout(callback, 1000);
+        };
+        document.head.appendChild(script);
     }
 
-    // ===== 4. ВСТАВКА ВНУТРИ КАРТОЧКИ (Независимая) =====
+    // ===== 4. ПОДПИСКА НА СОБЫТИЕ 'CARD' (БЕЗОПАСНО) =====
+    function subscribeToCards() {
+        Lampa.Listener.follow('card', function (e) {
+            if (e.type !== 'build' || !e.object) return;
+            var card = e.object;
+            if (!card.data || !card.data.id) return;
+            var view = card.render().find('.card__view');
+            if (view.length) {
+                enqueue(card.data, view, card.render());
+            }
+        });
+    }
+
+    // ===== 5. ВСТАВКА ВНУТРИ КАРТОЧКИ (БЕЗ ИЗМЕНЕНИЙ) =====
     function injectInside(render, rating) {
         if (!rating) return;
-        
-        // Ищем место для вставки — перед возрастным рейтингом или плашкой статуса
         var target = render.find('.full-start__pg, .full-start__status, .full-start__tags').first();
-        
-        // Если не нашли, ищем просто заголовок
         if (!target.length) target = render.find('.full-start__title').first();
-
         if (!target.length) return;
-
-        // Проверяем, нет ли уже вставленного
         if (render.find('.imdb-custom-inside').length) {
             render.find('.imdb-custom-inside .value').text(rating);
             return;
         }
-
         var html = `<div class="imdb-custom-inside">
             <svg viewBox="0 0 24 24"><path d="M14.16 8.65v6.7h-1.7v-6.7h1.7zM5.94 8.65h-1.8v6.7h3.2v-1.65H5.94v-5.05zm10.49 0h-1.44v6.7h1.44v-6.7zm-5.2 0h-1.35l-1.12 3.82-1.1-3.82H6.3l1.56 5.06v1.64h1.7V13.7l1.67-5.05zM18.28 8.65h-1.74v6.7h1.74c1.12 0 1.8-.7 1.8-1.72v-3.26c0-1.02-.68-1.72-1.8-1.72zm.1 4.98h-.14v-3.33h.14c.2 0 .3.13.3.38v2.57c0 .25-.1.38-.3.38z"/></svg>
             IMDb <span class="value" style="margin-left: 4px;">${rating}</span>
         </div>`;
-
         target.before(html);
     }
 
-    // ===== 5. ОТКРЫТИЕ КАРТОЧКИ =====
+    // ===== 6. ОТКРЫТИЕ КАРТОЧКИ =====
     Lampa.Listener.follow('full', function (e) {
         if ((e.type === 'complite' || e.type === 'complete') && e.data && e.data.movie) {
             var mov = e.data.movie;
             var render = e.object && e.object.activity && e.object.activity.render();
             if (!render) return;
-
             var known = readKnownRating(mov.id);
             if (known) {
                 injectInside(render, known);
             } else {
                 enqueue(mov, $(), null);
-                // Ждем ответа от OMDb
                 var attempts = 0;
                 var timer = setInterval(function() {
                     attempts++;
                     var r = readKnownRating(mov.id);
-                    if (r) {
-                        clearInterval(timer);
-                        injectInside(render, r);
-                    } else if (attempts > 30) {
-                        clearInterval(timer);
-                    }
+                    if (r) { clearInterval(timer); injectInside(render, r); }
+                    else if (attempts > 30) { clearInterval(timer); }
                 }, 500);
             }
         }
     });
 
-    // ===== 6. ЗАПУСК =====
+    // ===== 7. ЗАПУСК =====
+    function start() {
+        // Сначала безопасно загружаем расширение и подписываемся
+        loadListenerExtensions(subscribeToCards);
+        
+        // Страховка для уже отрисованных карточек
+        setTimeout(function() {
+            $('.card').each(function() {
+                var cardEl = $(this);
+                var inst = cardEl.data('card') || this.card;
+                if (inst && inst.data) {
+                    var v = inst.render().find('.card__view');
+                    if (v.length) enqueue(inst.data, v, inst.render());
+                }
+            });
+        }, 2000);
+    }
+
     if (window.appready) {
-        patchCard();
+        start();
     } else {
         Lampa.Listener.follow('app', function (e) {
-            if (e.type === 'ready') {
-                patchCard();
-                setTimeout(function() {
-                    $('.card').each(function() {
-                        var inst = $(this).data('card') || this.card;
-                        if (inst && inst.data) this.card_data = inst.data;
-                    });
-                }, 1000);
-            }
+            if (e.type === 'ready') start();
         });
     }
 
-    // ===== 7. ВАШ РАБОЧИЙ ИНТЕРВАЛ =====
+    // Ваш рабочий интервал (оставлен для надежности)
     setInterval(function () {
         $('.card').each(function () {
             var cardEl = $(this);
