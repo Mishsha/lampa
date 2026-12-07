@@ -1,9 +1,10 @@
 (function () {
     'use strict';
 
-    if (window.imdb_poster_final_loaded) return;
-    window.imdb_poster_final_loaded = true;
+    if (window.imdb_poster_final_v3_loaded) return;
+    window.imdb_poster_final_v3_loaded = true;
 
+    // ===== Стили =====
     var style = document.createElement('style');
     style.textContent = '.card__vote{display:none!important}.imdb-poster-badge{position:absolute;right:0.4em;bottom:0.4em;background:rgba(0,0,0,0.82);color:#f5c518;font-weight:700;font-size:0.85em;padding:0.15em 0.45em;border-radius:0.3em;z-index:10;pointer-events:none;line-height:1.2}';
     document.head.appendChild(style);
@@ -12,6 +13,7 @@
     var busy = false;
     var inProgress = {};
 
+    // ===== Вспомогательные функции =====
     function showBadge(view, rating) {
         if (!rating || rating === 'N/A' || rating === '0.0' || !view || !view.length) return;
         var existing = view.find('.imdb-poster-badge');
@@ -121,6 +123,7 @@
         });
     }
 
+    // ===== Очередь =====
     function nextTask() {
         if (busy || !queue.length) return;
         busy = true;
@@ -225,54 +228,32 @@
     }
 
     // ================================================================
-    // Подписка на событие 'card' (через listener-extensions.js)
+    // ГЛАВНОЕ: перехват создания карточек через патч Lampa.Card
     // ================================================================
-    var cardListenerAttached = false;
+    function patchLampaCard() {
+        if (!Lampa.Card || !Lampa.Card.prototype) return;
+        
+        var originalBuild = Lampa.Card.prototype.build;
+        if (originalBuild.__imdb_patched) return;
+        originalBuild.__imdb_patched = true;
 
-    function attachCardListener() {
-        if (cardListenerAttached) return;
-        cardListenerAttached = true;
+        Lampa.Card.prototype.build = function () {
+            var result = originalBuild.apply(this, arguments);
 
-        Lampa.Listener.follow('card', function (e) {
-            if (e.type !== 'build' || !e.object) return;
-            var card = e.object;
-            if (!card.data || !card.data.id) return;
-            var view = card.render().find('.card__view');
-            if (view.length) {
-                enqueue(card.data, view, card.render());
-            }
-        });
-    }
-
-    function loadListenerExtensionsAndAttach() {
-        if (window.lampa_listener_extensions) {
-            attachCardListener();
-            return;
-        }
-
-        var s = document.createElement('script');
-        s.src = 'https://levende.github.io/lampa-plugins/listener-extensions.js';
-        s.onload = function () {
-            var tries = 0;
-            var t = setInterval(function () {
-                tries++;
-                if (window.lampa_listener_extensions) {
-                    clearInterval(t);
-                    attachCardListener();
-                } else if (tries > 30) {
-                    clearInterval(t);
-                    attachCardListener();
+            // После того как карточка построена, у нас есть this.data и this.render()
+            // Проверяем, что это экземпляр Card с данными
+            if (this.data && this.data.id) {
+                var view = this.render().find('.card__view');
+                if (view.length) {
+                    enqueue(this.data, view, this.render());
                 }
-            }, 100);
+            }
+            return result;
         };
-        s.onerror = function () {
-            setTimeout(attachCardListener, 1000);
-        };
-        document.head.appendChild(s);
     }
 
     // ================================================================
-    // Старая логика для полной карточки (внутри фильма)
+    // Логика для полной карточки (внутри фильма)
     // ================================================================
     Lampa.Listener.follow('full', function (e) {
         if ((e.type === 'complite' || e.type === 'complete') && e.data && e.data.movie) {
@@ -298,12 +279,13 @@
     });
 
     // ================================================================
-    // Старый setInterval (страховка для «Избранного» и уже отрисованных карточек)
+    // Страховка: старый setInterval для уже отрисованных карточек и избранного
     // ================================================================
     setInterval(function () {
         $('.card').each(function () {
             var cardEl = $(this);
             var view = cardEl.find('.card__view');
+            // Пытаемся получить данные так же, как в рабочем коде
             var data = this.card_data || cardEl.data('item') || cardEl.data('card');
             if (!data || !data.id) return;
             var known = readKnownRating(data.id);
@@ -316,21 +298,19 @@
     }, 800);
 
     // ================================================================
-    // Запуск: загрузка расширения и подписка как можно раньше
+    // Запуск: патчим Card как можно раньше
     // ================================================================
     if (window.appready) {
-        loadListenerExtensionsAndAttach();
+        patchLampaCard();
     } else {
-        loadListenerExtensionsAndAttach();
-
         Lampa.Listener.follow('app', function (e) {
             if (e.type === 'ready') {
-                attachCardListener();
+                patchLampaCard();
             }
         });
     }
 
-    // Страховка: обработать уже существующие карточки через 2 секунды
+    // Страховка: обработать уже существующие карточки через 2 секунды (если они были до патча)
     setTimeout(function () {
         $('.card').each(function () {
             var cardEl = $(this);
