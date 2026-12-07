@@ -159,11 +159,14 @@
         var data = findFullData(task.data);
         var view = task.view;
         var cacheKey = String(data.id);
-        var key = Lampa.Storage.get('ratings_omdb_key', '');
+        
+        // ВАЖНО: Здесь мы указываем ваш ключ OMDb как запасной вариант.
+        // Замените 'ВАШ_КЛЮЧ' на реальный ключ. Оставьте кавычки!
+        var key = Lampa.Storage.get('ratings_omdb_key', 'e7a3786a'); 
 
         var known = readKnownRating(cacheKey);
         if (known) { showBadge(view, known); delete inProgress[cacheKey]; return done(); }
-        if (!key) { delete inProgress[cacheKey]; return done(); }
+        if (!key || key === 'e7a3786a') { delete inProgress[cacheKey]; return done(); }
 
         var primaryType = task.type || detectType(data, null);
         var secondaryType = primaryType === 'tv' ? 'movie' : 'tv';
@@ -248,7 +251,6 @@
             }, 100);
         };
         script.onerror = function () {
-            // Если не загрузилось, все равно пробуем (возможно, кэш)
             setTimeout(callback, 1000);
         };
         document.head.appendChild(script);
@@ -267,7 +269,7 @@
         });
     }
 
-    // ===== 5. ВСТАВКА ВНУТРИ КАРТОЧКИ (БЕЗ ИЗМЕНЕНИЙ) =====
+    // ===== 5. ВСТАВКА ВНУТРИ КАРТОЧКИ =====
     function injectInside(render, rating) {
         if (!rating) return;
         var target = render.find('.full-start__pg, .full-start__status, .full-start__tags').first();
@@ -308,10 +310,8 @@
 
     // ===== 7. ЗАПУСК =====
     function start() {
-        // Сначала безопасно загружаем расширение и подписываемся
         loadListenerExtensions(subscribeToCards);
         
-        // Страховка для уже отрисованных карточек
         setTimeout(function() {
             $('.card').each(function() {
                 var cardEl = $(this);
