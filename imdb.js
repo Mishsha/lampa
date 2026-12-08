@@ -1,8 +1,8 @@
 (function () {
     'use strict';
 
-    if (window.imdb_safe_loader_v18) return;
-    window.imdb_safe_loader_v18 = true;
+    if (window.imdb_safe_loader_v19) return;
+    window.imdb_safe_loader_v19 = true;
 
     var style = document.createElement('style');
     style.textContent = `
@@ -64,9 +64,9 @@
         if (isNaN(val) || val <= 0) return;
         var formatted = val.toFixed(1);
 
-        var c = Lampa.Storage.cache('imdb_poster_cache_v18', 1000, {});
+        var c = Lampa.Storage.cache('imdb_poster_cache_v19', 1000, {});
         c[String(id)] = formatted;
-        Lampa.Storage.set('imdb_poster_cache_v18', c);
+        Lampa.Storage.set('imdb_poster_cache_v19', c);
 
         $('.card').each(function () {
             var cardEl = $(this);
@@ -80,7 +80,7 @@
     }
 
     function readKnownRating(id) {
-        var c2 = Lampa.Storage.cache('imdb_poster_cache_v18', 1000, {});
+        var c2 = Lampa.Storage.cache('imdb_poster_cache_v19', 1000, {});
         if (c2[String(id)]) return c2[String(id)];
         return null;
     }
@@ -117,6 +117,25 @@
 
         function finish() { delete inProgress[cacheKey]; done(); }
 
+        // 1. Прямой ID
+        var directId = data.imdb_id || (data.external_ids && data.external_ids.imdb_id);
+        if (directId) return queryOmdb(directId);
+
+        // 2. Пытаемся через TMDB (как в rtg.js)
+        var u1 = buildTmdbUrl(type + '/' + data.id + '/external_ids');
+        getJson(u1, function (res) {
+            var im = res && res.imdb_id;
+            if (im) return queryOmdb(im);
+            
+            // Если TMDB не дал ID, пробуем альтернативный запрос
+            var u2 = buildTmdbUrl(type + '/' + data.id, 'append_to_response=external_ids');
+            getJson(u2, function (res2) {
+                var im2 = res2 && (res2.imdb_id || (res2.external_ids && res2.external_ids.imdb_id));
+                if (im2) queryOmdb(im2);
+                else finish();
+            }, finish);
+        }, finish);
+
         function queryOmdb(imdbId) {
             var q = '?' + 'apikey=' + encodeURIComponent(key) + '&i=' + encodeURIComponent(imdbId);
             getJson('https://www.omdbapi.com/' + q, function (res) {
@@ -126,41 +145,6 @@
                 finish();
             }, finish);
         }
-
-        // 1. Прямой ID из данных
-        var directId = data.imdb_id || (data.external_ids && data.external_ids.imdb_id);
-        if (directId) return queryOmdb(directId);
-
-        // 2. Запрос к TMDB с одной попыткой повтора
-        var u1 = buildTmdbUrl(type + '/' + data.id + '/external_ids');
-        
-        function tryTmdb(attempt) {
-            getJson(u1, function (res) {
-                var im = res && res.imdb_id;
-                if (im) return queryOmdb(im);
-                
-                if (attempt === 1) {
-                    // Если не нашли с первого раза, ждем 2 секунды и пробуем еще раз
-                    setTimeout(function() { tryTmdb(2); }, 2000);
-                } else {
-                    // Если и со второго раза не вышло, пробуем через append_to_response
-                    var u2 = buildTmdbUrl(type + '/' + data.id, 'append_to_response=external_ids');
-                    getJson(u2, function (res2) {
-                        var im2 = res2 && (res2.imdb_id || (res2.external_ids && res2.external_ids.imdb_id));
-                        if (im2) queryOmdb(im2);
-                        else finish();
-                    }, finish);
-                }
-            }, function() {
-                if (attempt === 1) {
-                    setTimeout(function() { tryTmdb(2); }, 2000);
-                } else {
-                    finish();
-                }
-            });
-        }
-
-        tryTmdb(1);
     }
 
     function enqueue(data, view, cardEl) {
@@ -283,7 +267,7 @@
             param: { name: 'imdb_omdb_key', type: 'input', values: '', default: '' },
             field: { name: 'API-ключ OMDb', description: 'Введите ваш ключ с omdbapi.com' },
             onChange: function () {
-                Lampa.Storage.set('imdb_poster_cache_v18', {});
+                Lampa.Storage.set('imdb_poster_cache_v19', {});
                 Lampa.Noty.show('Ключ сохранен. Кэш очищен.');
             }
         });
