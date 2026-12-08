@@ -1,8 +1,8 @@
 (function () {
     'use strict';
 
-    if (window.imdb_safe_loader_v20) return;
-    window.imdb_safe_loader_v20 = true;
+    if (window.imdb_safe_loader_v21) return;
+    window.imdb_safe_loader_v21 = true;
 
     // ===== 1. СТИЛИ =====
     var style = document.createElement('style');
@@ -45,7 +45,7 @@
     var busy = false;
     var inProgress = {};
 
-    // ===== 2. БАЗОВЫЕ ФУНКЦИИ =====
+    // ===== 2. БАЗОВЫЕ ФУНКЦИИ (ВАШ РАБОЧИЙ КОД) =====
     function showBadge(view, rating) {
         if (!rating || rating === 'N/A' || rating === '0.0' || !view || !view.length) return;
         var existing = view.find('.imdb-poster-badge');
@@ -147,6 +147,43 @@
         }, function () { if (err) err(); });
     }
 
+    // ===== 3. ЗАПАСНОЙ ДОНОР: КИНОПОИСК (БЕРЕТ ГОТОВЫЙ РЕЙТИНГ IMDb) =====
+    function queryKinopoiskForRating(data, type, callback) {
+        var kpKey = Lampa.Storage.get('imdb_kp_key', '');
+        if (!kpKey) return callback(null);
+
+        var title = data.title || data.name || data.original_title || data.original_name;
+        if (!title) return callback(null);
+
+        var year = parseInt((data.release_date || data.first_air_date || '').substring(0, 4));
+        
+        var searchUrl = 'https://kinopoiskapiunofficial.tech/api/v2.1/films/search-by-keyword?keyword=' + 
+                        encodeURIComponent(title) + (year ? '&year=' + year : '');
+        
+        // Lampa.Reguest не умеет заголовки напрямую, поэтому используем нативный fetch,
+        // но оборачиваем его в try/catch, чтобы не сломать очередь при ошибке.
+        try {
+            fetch(searchUrl, { headers: { 'X-API-KEY': kpKey } })
+                .then(function(response) { return response.json(); })
+                .then(function(res) {
+                    if (res && res.films && res.films.length) {
+                        var film = res.films[0];
+                        // API Кинопоиска возвращает рейтинг IMDb в поле ratingImdb [citation:1]
+                        if (film.ratingImdb) {
+                            callback(film.ratingImdb);
+                        } else {
+                            callback(null);
+                        }
+                    } else {
+                        callback(null);
+                    }
+                })
+                .catch(function() { callback(null); });
+        } catch (e) {
+            callback(null);
+        }
+    }
+
     function nextTask() {
         if (busy || !queue.length) return;
         busy = true;
@@ -182,41 +219,27 @@
             }, onFail);
         }
 
-        // ===== УЛУЧШЕНИЕ: ДВОЙНАЯ ПОПЫТКА =====
         function tryType(t, onFail) {
             var u1 = buildTmdbUrl(t + '/' + data.id + '/external_ids');
             var u2 = buildTmdbUrl(t + '/' + data.id, 'append_to_response=external_ids');
-
-            function attempt(step) {
-                getJson(u1, function (res) {
-                    var im = res && res.imdb_id;
-                    if (im) {
-                        queryOmdbById(im, function (rating) { applyAndSave(data.id, rating); finish(); }, onFail);
-                    } else if (step === 1) {
-                        // Если не нашли с первого раза, ждем 2 секунды и пробуем снова
-                        setTimeout(function() { attempt(2); }, 2000);
-                    } else {
-                        // Если и со второго раза пусто, пробуем альтернативный запрос
-                        getJson(u2, function (res2) {
-                            var im2 = res2 && (res2.imdb_id || (res2.external_ids && res2.external_ids.imdb_id));
-                            if (im2) queryOmdbById(im2, function (rating) { applyAndSave(data.id, rating); finish(); }, onFail);
-                            else onFail();
-                        }, onFail);
-                    }
-                }, function () {
-                    if (step === 1) {
-                        setTimeout(function() { attempt(2); }, 2000);
-                    } else {
-                        getJson(u2, function (res2) {
-                            var im2 = res2 && (res2.imdb_id || (res2.external_ids && res2.external_ids.imdb_id));
-                            if (im2) queryOmdbById(im2, function (rating) { applyAndSave(data.id, rating); finish(); }, onFail);
-                            else onFail();
-                        }, onFail);
-                    }
-                });
-            }
-
-            attempt(1);
+            getJson(u1, function (res) {
+                var im = res && res.imdb_id;
+                if (im) {
+                    queryOmdbById(im, function (rating) { applyAndSave(data.id, rating); finish(); }, onFail);
+                } else {
+                    getJson(u2, function (res2) {
+                        var im2 = res2 && (res2.imdb_id || (res2.external_ids && res2.external_ids.imdb_id));
+                        if (im2) queryOmdbById(im2, function (rating) { applyAndSave(data.id, rating); finish(); }, onFail);
+                        else onFail();
+                    }, onFail);
+                }
+            }, function () {
+                getJson(u2, function (res2) {
+                    var im2 = res2 && (res2.imdb_id || (res2.external_ids && res2.external_ids.imdb_id));
+                    if (im2) queryOmdbById(im2, function (rating) { applyAndSave(data.id, rating); finish(); }, onFail);
+                    else onFail();
+                }, onFail);
+            });
         }
 
         var imdbCache = Lampa.Storage.get('rtg_imdb_cache', {});
@@ -229,7 +252,17 @@
                 tryType(primaryType, function () { tryType(secondaryType, finish); });
             });
         } else {
-            tryType(primaryType, function () { tryType(secondaryType, finish); });
+            tryType(primaryType, function () { 
+                tryType(secondaryType, function () {
+                    // ===== ЕСЛИ TMDB НЕ ДАЛ imdb_id, ИДЕМ В КИНОПОИСК =====
+                    queryKinopoiskForRating(data, primaryType, function (rating) {
+                        if (rating) {
+                            applyAndSave(cacheKey, rating);
+                        }
+                        finish();
+                    });
+                }); 
+            });
         }
     }
 
@@ -245,7 +278,7 @@
         nextTask();
     }
 
-    // ===== 3. БЕЗОПАСНАЯ ЗАГРУЗКА LISTENER-EXTENSIONS =====
+    // ===== 4. БЕЗОПАСНАЯ ЗАГРУЗКА LISTENER-EXTENSIONS =====
     function loadListenerExtensions(callback) {
         if (window.lampa_listener_extensions) { callback(); return; }
         var script = document.createElement('script');
@@ -264,7 +297,7 @@
         document.head.appendChild(script);
     }
 
-    // ===== 4. ПОДПИСКИ =====
+    // ===== 5. ПОДПИСКИ =====
     function subscribeToEvents() {
         Lampa.Listener.follow('card', function (e) {
             if (e.type !== 'build' || !e.object) return;
@@ -289,7 +322,7 @@
         });
     }
 
-    // ===== 5. ВСТАВКА ВНУТРИ КАРТОЧКИ =====
+    // ===== 6. ВСТАВКА ВНУТРИ КАРТОЧКИ =====
     function injectInside(render, rating) {
         if (!rating) return;
         var target = render.find('.full-start__pg, .full-start__status, .full-start__tags').first();
@@ -306,7 +339,7 @@
         target.before(html);
     }
 
-    // ===== 6. ОТКРЫТИЕ КАРТОЧКИ =====
+    // ===== 7. ОТКРЫТИЕ КАРТОЧКИ =====
     Lampa.Listener.follow('full', function (e) {
         if ((e.type === 'complite' || e.type === 'complete') && e.data && e.data.movie) {
             var mov = e.data.movie;
@@ -328,7 +361,7 @@
         }
     });
 
-    // ===== 7. ЖЕЛЕЗОБЕТОННЫЙ ИНТЕРВАЛ =====
+    // ===== 8. ЖЕЛЕЗОБЕТОННЫЙ ИНТЕРВАЛ =====
     setInterval(function () {
         $('.card').each(function () {
             var cardEl = $(this);
@@ -346,7 +379,7 @@
         });
     }, 800);
 
-    // ===== 8. НАСТРОЙКИ =====
+    // ===== 9. НАСТРОЙКИ =====
     function addSettings() {
         if (!Lampa.SettingsApi) return;
 
@@ -365,9 +398,20 @@
                 Lampa.Noty.show('Ключ сохранен. Кэш рейтингов очищен.');
             }
         });
+
+        // ===== НОВАЯ НАСТРОЙКА: КЛЮЧ КИНОПОИСКА =====
+        Lampa.SettingsApi.addParam({
+            component: 'imdb_omdb_settings',
+            param: { name: 'imdb_kp_key', type: 'input', values: '', default: '' },
+            field: { name: 'API-ключ Кинопоиска', description: 'Введите ключ с kinopoiskapiunofficial.tech (только если TMDB не дал ID)' },
+            onChange: function () {
+                Lampa.Storage.set('imdb_poster_cache_v11', {});
+                Lampa.Noty.show('Ключ Кинопоиска сохранен.');
+            }
+        });
     }
 
-    // ===== 9. ЗАПУСК =====
+    // ===== 10. ЗАПУСК =====
     function start() {
         loadListenerExtensions(subscribeToEvents);
         addSettings();
