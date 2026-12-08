@@ -1,14 +1,20 @@
 (function () {
     'use strict';
 
-    if (window.imdb_safe_loader_v5) return;
-    window.imdb_safe_loader_v5 = true;
+    if (window.imdb_safe_loader_v6) return;
+    window.imdb_safe_loader_v6 = true;
 
     // ===== 1. СТИЛИ =====
     var style = document.createElement('style');
     style.textContent = `
+        /* СКРЫВАЕМ ВСЕ СТАНДАРТНЫЕ РЕЙТИНГИ (TMDB, CUB, Lampa) НА ПОСТЕРАХ */
         .card__vote { display: none !important; }
-        .rate--tmdb, .rate--lampa, .rate--kp { display: none !important; }
+        .card__rating { display: none !important; } /* На случай, если CUB использует этот класс */
+
+        /* СКРЫВАЕМ СТАНДАРТНЫЕ РЕЙТИНГИ ВНУТРИ КАРТОЧКИ */
+        .rate--tmdb, .rate--lampa, .rate--kp, .rate--imdb { display: none !important; }
+        
+        /* Наш бейдж на постере */
         .imdb-poster-badge {
             position: absolute;
             right: 0.4em;
@@ -23,6 +29,8 @@
             pointer-events: none;
             line-height: 1.2;
         }
+        
+        /* Наш бейдж внутри карточки */
         .imdb-custom-inside {
             display: inline-flex;
             align-items: center;
@@ -98,7 +106,6 @@
         c[String(id)] = formatted;
         Lampa.Storage.set('imdb_poster_cache_v11', c);
 
-        // Мгновенно обновляем постеры на экране
         $('.card').each(function () {
             var cardEl = $(this);
             var inst = cardEl.data('card') || this.card;
@@ -152,7 +159,7 @@
         busy = true;
         var task = queue.shift();
         processTask(task, function () {
-            setTimeout(function () { busy = false; nextTask(); }, 200); // Чуть замедлили, чтобы не спамить API
+            setTimeout(function () { busy = false; nextTask(); }, 200);
         });
     }
 
