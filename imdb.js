@@ -1,58 +1,29 @@
 (function () {
     'use strict';
 
-    if (window.imdb_safe_loader_v9) return;
-    window.imdb_safe_loader_v9 = true;
+    if (window.imdb_safe_loader_v10) return;
+    window.imdb_safe_loader_v10 = true;
 
     // ===== 1. СТИЛИ =====
     var style = document.createElement('style');
     style.textContent = `
-        /* СКРЫВАЕМ СТАНДАРТНЫЕ РЕЙТИНГИ НА ПОСТЕРАХ */
         .card__vote { display: none !important; }
         .card__rating { display: none !important; }
-
-        /* СКРЫВАЕМ СТАНДАРТНЫЕ РЕЙТИНГИ ВНУТРИ КАРТОЧКИ ФИЛЬМА */
         .rate--tmdb, .rate--lampa, .rate--kp, .rate--imdb { display: none !important; }
-        
-        /* СКРЫВАЕМ РЕЙТИНГ (ЗВЕЗДОЧКУ) В СПИСКАХ ТОРРЕНТОВ И ОНЛАЙН-МОДА */
-        .torrent-item__rating, 
-        .online-item__rating, 
-        .full-start__rating,
-        .full-start__stats .rating,
-        .full-start__info-left .rating,
-        .full-start__rate { 
-            display: none !important; 
-        }
+        .torrent-item__rating, .online-item__rating, .full-start__rating, .full-start__stats .rating, .full-start__info-left .rating, .full-start__rate { display: none !important; }
 
-        /* Наш бейдж на постере */
         .imdb-poster-badge {
-            position: absolute;
-            right: 0.4em;
-            bottom: 0.4em;
-            background: rgba(0,0,0,0.85);
-            color: #f5c518;
-            font-weight: 700;
-            font-size: 0.85em;
-            padding: 0.15em 0.45em;
-            border-radius: 0.3em;
-            z-index: 10;
-            pointer-events: none;
-            line-height: 1.2;
+            position: absolute; right: 0.4em; bottom: 0.4em;
+            background: rgba(0,0,0,0.85); color: #f5c518;
+            font-weight: 700; font-size: 0.85em;
+            padding: 0.15em 0.45em; border-radius: 0.3em;
+            z-index: 10; pointer-events: none; line-height: 1.2;
         }
-        
-        /* Наш бейдж внутри карточки фильма */
         .imdb-custom-inside {
-            display: inline-flex;
-            align-items: center;
-            background: rgba(245, 197, 24, 0.15);
-            border: 1px solid rgba(245, 197, 24, 0.4);
-            color: #f5c518;
-            padding: 4px 10px;
-            border-radius: 6px;
-            font-weight: bold;
-            font-size: 0.95em;
-            margin-right: 10px;
-            vertical-align: middle;
+            display: inline-flex; align-items: center;
+            background: rgba(245, 197, 24, 0.15); border: 1px solid rgba(245, 197, 24, 0.4);
+            color: #f5c518; padding: 4px 10px; border-radius: 6px;
+            font-weight: bold; font-size: 0.95em; margin-right: 10px; vertical-align: middle;
         }
         .imdb-custom-inside svg { width: 16px; height: 16px; margin-right: 5px; fill: #f5c518; }
     `;
@@ -414,34 +385,44 @@
         });
     }
 
-    // ===== 10. ПОПЫТКА ЗАМЕНЫ РЕЙТИНГА В ТОРРЕНТАХ/ОНЛАЙН-МОДЕ =====
-    function replaceSidebarRating() {
+    // ===== 10. ПОДМЕНА ДАННЫХ В ОБЪЕКТЕ (ПЕРЕД ОТКРЫТИЕМ ТОРРЕНТОВ) =====
+    // Перехватываем клики по кнопкам торрентов и онлайн
+    $(document).on('click', '.full-start__button, .full-start__action', function() {
         var activity = Lampa.Activity.active();
-        if (!activity || !activity.movie || !activity.movie.id) return;
-        var movieId = activity.movie.id;
-        var rating = readKnownRating(movieId);
-        if (!rating) return;
-
-        // Ищем элемент со звездой в левой панели
-        var leftPanel = $('.full-start__info-left, .full-start__sidebar').first();
-        if (!leftPanel.length) return;
-
-        // Находим контейнер с рейтингом внутри левой панели
-        var ratingContainer = leftPanel.find('*').filter(function() {
-            return $(this).text().trim().match(/^[0-9.,]+$/) && ($(this).parent().find('svg').length || $(this).prev().is('svg'));
-        }).first();
-
-        if (ratingContainer.length) {
-            ratingContainer.text(rating);
+        if (activity && activity.movie && activity.movie.id) {
+            var rating = readKnownRating(activity.movie.id);
+            if (rating) {
+                // Подменяем рейтинг прямо в объекте фильма, который передается в плеер
+                activity.movie.vote_average = parseFloat(rating);
+                activity.movie.imdb_rating = parseFloat(rating);
+            }
         }
-    }
+    });
 
-    // Пытаемся заменить при открытии торрентов или онлайн-мода
-    var sidebarObserver = setInterval(function() {
-        var active = Lampa.Activity.active();
-        if (active && (active.component === 'torrents' || active.component === 'online')) {
-            replaceSidebarRating();
+    // Дополнительно: следим за открытием компонентов
+    Lampa.Listener.follow('activity', function(e) {
+        if (e.type === 'start' && (e.component === 'torrents' || e.component === 'online')) {
+            var activity = Lampa.Activity.active();
+            if (activity && activity.movie && activity.movie.id) {
+                var rating = readKnownRating(activity.movie.id);
+                if (rating) {
+                    // Обновляем объект фильма
+                    activity.movie.vote_average = parseFloat(rating);
+                    activity.movie.imdb_rating = parseFloat(rating);
+                    
+                    // Принудительно ищем элементы на странице и меняем текст
+                    setTimeout(function() {
+                        $('.full-start__info-left, .full-start__sidebar').find('*').each(function() {
+                            var $el = $(this);
+                            var text = $el.text().trim();
+                            if (text.match(/^[0-9.,]+$/) && (parseFloat(text) === parseFloat(activity.movie.vote_average) || text === '7.2')) {
+                                $el.text(rating);
+                            }
+                        });
+                    }, 500);
+                }
+            }
         }
-    }, 1000);
+    });
 
 })();
