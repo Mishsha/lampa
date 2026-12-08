@@ -1,8 +1,8 @@
 (function () {
     'use strict';
 
-    if (window.imdb_safe_loader_v23) return;
-    window.imdb_safe_loader_v23 = true;
+    if (window.imdb_safe_loader_v24) return;
+    window.imdb_safe_loader_v24 = true;
 
     // ===== 1. СТИЛИ =====
     var style = document.createElement('style');
@@ -147,7 +147,7 @@
         }, function () { if (err) err(); });
     }
 
-    // ===== 3. ЗАПАСНОЙ ДОНОР: КИНОПОИСК =====
+    // ===== 3. ЗАПАСНОЙ ДОНОР: КИНОПОИСК (ЧИСТЫЙ FETCH) =====
     function queryKinopoiskForRating(data, type, callback) {
         var kpKey = Lampa.Storage.get('imdb_kp_key', '');
         if (!kpKey) return callback(null);
@@ -160,33 +160,32 @@
         var searchUrl = 'https://kinopoiskapiunofficial.tech/api/v2.1/films/search-by-keyword?keyword=' + 
                         encodeURIComponent(title) + (year ? '&year=' + year : '');
         
-        var net = new Lampa.Reguest();
-        var options = { headers: { 'X-API-KEY': kpKey } };
-        
-        // Пытаемся использовать нативный метод Lampa для заголовков
-        if (net.native) {
-            net.native(searchUrl, function(res) {
-                var parsed = typeof res === 'string' ? parseJson(res) : res;
-                if (parsed && parsed.films && parsed.films.length) {
-                    callback(parsed.films[0].ratingImdb || null);
+        // Используем чистый fetch (как в rtg.js), с заголовком X-API-KEY
+        try {
+            fetch(searchUrl, {
+                method: 'GET',
+                headers: {
+                    'X-API-KEY': kpKey,
+                    'Content-Type': 'application/json'
+                }
+            })
+            .then(function(response) { return response.json(); })
+            .then(function(res) {
+                if (res && res.films && res.films.length) {
+                    var film = res.films[0];
+                    // API Кинопоиска возвращает рейтинг IMDb в поле ratingImdb
+                    if (film.ratingImdb) {
+                        callback(film.ratingImdb);
+                    } else {
+                        callback(null);
+                    }
                 } else {
                     callback(null);
                 }
-            }, function() { callback(null); }, false, options);
-        } else {
-            // Фоллбэк на fetch
-            try {
-                fetch(searchUrl, { headers: { 'X-API-KEY': kpKey } })
-                    .then(function(r) { return r.json(); })
-                    .then(function(res) {
-                        if (res && res.films && res.films.length) {
-                            callback(res.films[0].ratingImdb || null);
-                        } else {
-                            callback(null);
-                        }
-                    })
-                    .catch(function() { callback(null); });
-            } catch(e) { callback(null); }
+            })
+            .catch(function() { callback(null); });
+        } catch (e) {
+            callback(null);
         }
     }
 
@@ -260,9 +259,11 @@
         } else {
             tryType(primaryType, function () { 
                 tryType(secondaryType, function () {
-                    // ===== ЗДЕСЬ ВЫЗЫВАЕТСЯ КИНОПОИСК =====
+                    // ===== ЕСЛИ TMDB НЕ ДАЛ imdb_id, ИДЕМ В КИНОПОИСК =====
                     queryKinopoiskForRating(data, primaryType, function (rating) {
-                        if (rating) applyAndSave(cacheKey, rating);
+                        if (rating) {
+                            applyAndSave(cacheKey, rating);
+                        }
                         finish();
                     });
                 }); 
