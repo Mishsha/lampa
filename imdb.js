@@ -1,8 +1,8 @@
 (function () {
     'use strict';
 
-    if (window.imdb_safe_loader_v21) return;
-    window.imdb_safe_loader_v21 = true;
+    if (window.imdb_safe_loader_v22) return;
+    window.imdb_safe_loader_v22 = true;
 
     // ===== 1. СТИЛИ =====
     var style = document.createElement('style');
@@ -147,7 +147,7 @@
         }, function () { if (err) err(); });
     }
 
-    // ===== 3. ЗАПАСНОЙ ДОНОР: КИНОПОИСК (БЕРЕТ ГОТОВЫЙ РЕЙТИНГ IMDb) =====
+    // ===== 3. ЗАПАСНОЙ ДОНОР: КИНОПОИСК (ЧЕРЕЗ NATIVE) =====
     function queryKinopoiskForRating(data, type, callback) {
         var kpKey = Lampa.Storage.get('imdb_kp_key', '');
         if (!kpKey) return callback(null);
@@ -160,25 +160,38 @@
         var searchUrl = 'https://kinopoiskapiunofficial.tech/api/v2.1/films/search-by-keyword?keyword=' + 
                         encodeURIComponent(title) + (year ? '&year=' + year : '');
         
-        // Lampa.Reguest не умеет заголовки напрямую, поэтому используем нативный fetch,
-        // но оборачиваем его в try/catch, чтобы не сломать очередь при ошибке.
+        // Используем Lampa.Reguest с нативным методом для передачи заголовка X-API-KEY
+        var net = new Lampa.Reguest();
+        
         try {
-            fetch(searchUrl, { headers: { 'X-API-KEY': kpKey } })
-                .then(function(response) { return response.json(); })
-                .then(function(res) {
-                    if (res && res.films && res.films.length) {
-                        var film = res.films[0];
-                        // API Кинопоиска возвращает рейтинг IMDb в поле ratingImdb [citation:1]
-                        if (film.ratingImdb) {
-                            callback(film.ratingImdb);
-                        } else {
-                            callback(null);
-                        }
+            // Проверяем наличие нативного метода
+            if (net.native) {
+                net.native(searchUrl, function(res) {
+                    // res — это уже распарсенный объект или строка
+                    var parsed = typeof res === 'string' ? parseJson(res) : res;
+                    if (parsed && parsed.films && parsed.films.length) {
+                        var film = parsed.films[0];
+                        callback(film.ratingImdb || null);
                     } else {
                         callback(null);
                     }
-                })
-                .catch(function() { callback(null); });
+                }, function() { callback(null); }, false, {
+                    headers: { 'X-API-KEY': kpKey }
+                });
+            } else {
+                // Если нативного метода нет, пробуем fetch как запасной вариант
+                fetch(searchUrl, { headers: { 'X-API-KEY': kpKey } })
+                    .then(function(response) { return response.json(); })
+                    .then(function(res) {
+                        if (res && res.films && res.films.length) {
+                            var film = res.films[0];
+                            callback(film.ratingImdb || null);
+                        } else {
+                            callback(null);
+                        }
+                    })
+                    .catch(function() { callback(null); });
+            }
         } catch (e) {
             callback(null);
         }
@@ -399,7 +412,6 @@
             }
         });
 
-        // ===== НОВАЯ НАСТРОЙКА: КЛЮЧ КИНОПОИСКА =====
         Lampa.SettingsApi.addParam({
             component: 'imdb_omdb_settings',
             param: { name: 'imdb_kp_key', type: 'input', values: '', default: '' },
