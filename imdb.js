@@ -1,15 +1,20 @@
 (function () {
     'use strict';
 
-    if (window.imdb_safe_loader_v30) return;
-    window.imdb_safe_loader_v30 = true;
+    if (window.imdb_safe_loader_v6) return;
+    window.imdb_safe_loader_v6 = true;
 
     // ===== 1. СТИЛИ =====
     var style = document.createElement('style');
     style.textContent = `
+        /* СКРЫВАЕМ ВСЕ СТАНДАРТНЫЕ РЕЙТИНГИ (TMDB, CUB, Lampa) НА ПОСТЕРАХ */
         .card__vote { display: none !important; }
         .card__rating { display: none !important; }
+
+        /* СКРЫВАЕМ СТАНДАРТНЫЕ РЕЙТИНГИ ВНУТРИ КАРТОЧКИ */
         .rate--tmdb, .rate--lampa, .rate--kp, .rate--imdb { display: none !important; }
+        
+        /* Наш бейдж на постере */
         .imdb-poster-badge {
             position: absolute;
             right: 0.4em;
@@ -24,6 +29,8 @@
             pointer-events: none;
             line-height: 1.2;
         }
+        
+        /* Наш бейдж внутри карточки */
         .imdb-custom-inside {
             display: inline-flex;
             align-items: center;
@@ -161,16 +168,11 @@
         var view = task.view;
         var cacheKey = String(data.id);
         
-        // Берем ключ из настроек. Если его нет — просто выходим, не ломая приложение.
         var key = Lampa.Storage.get('imdb_omdb_key', ''); 
-        
-        if (!key || key === 'ВАШ_КЛЮЧ') { 
-            delete inProgress[cacheKey]; 
-            return done(); 
-        }
 
         var known = readKnownRating(cacheKey);
         if (known) { showBadge(view, known); delete inProgress[cacheKey]; return done(); }
+        if (!key) { delete inProgress[cacheKey]; return done(); }
 
         var primaryType = task.type || detectType(data, null);
         var secondaryType = primaryType === 'tv' ? 'movie' : 'tv';
@@ -349,19 +351,49 @@
 
         Lampa.SettingsApi.addParam({
             component: 'imdb_omdb_settings',
-            param: { name: 'imdb_omdb_key', type: 'input', values: '', default: '' },
-            field: { name: 'API-ключ OMDb', description: 'Введите ваш ключ с omdbapi.com' },
+            param: {
+                name: 'imdb_omdb_key',
+                type: 'input',
+                values: '',
+                default: ''
+            },
+            field: {
+                name: 'API-ключ OMDb',
+                description: 'Введите ваш ключ с omdbapi.com'
+            },
             onChange: function () {
                 Lampa.Storage.set('imdb_poster_cache_v11', {});
                 Lampa.Noty.show('Ключ сохранен. Кэш рейтингов очищен.');
+                
+                setTimeout(function() {
+                    $('.card').each(function () {
+                        var cardEl = $(this);
+                        var inst = cardEl.data('card') || this.card;
+                        if (inst && inst.data) {
+                            var v = cardEl.find('.card__view');
+                            if (v.length) enqueue(inst.data, v, cardEl);
+                        }
+                    });
+                }, 500);
             }
         });
     }
 
-    // ===== 9. ЗАПУСК =====
+    // ===== 9. ЗАПУСК ВСЕГО =====
     function start() {
         loadListenerExtensions(subscribeToEvents);
         addSettings();
+        
+        setTimeout(function() {
+            $('.card').each(function() {
+                var cardEl = $(this);
+                var inst = cardEl.data('card') || this.card;
+                if (inst && inst.data) {
+                    var v = inst.render().find('.card__view');
+                    if (v.length) enqueue(inst.data, v, inst.render());
+                }
+            });
+        }, 2000);
     }
 
     if (window.appready) {
