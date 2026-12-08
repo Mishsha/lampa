@@ -1,8 +1,8 @@
 (function () {
     'use strict';
 
-    if (window.imdb_safe_loader_v22) return;
-    window.imdb_safe_loader_v22 = true;
+    if (window.imdb_safe_loader_v23) return;
+    window.imdb_safe_loader_v23 = true;
 
     // ===== 1. СТИЛИ =====
     var style = document.createElement('style');
@@ -147,7 +147,7 @@
         }, function () { if (err) err(); });
     }
 
-    // ===== 3. ЗАПАСНОЙ ДОНОР: КИНОПОИСК (ЧЕРЕЗ NATIVE) =====
+    // ===== 3. ЗАПАСНОЙ ДОНОР: КИНОПОИСК =====
     function queryKinopoiskForRating(data, type, callback) {
         var kpKey = Lampa.Storage.get('imdb_kp_key', '');
         if (!kpKey) return callback(null);
@@ -160,40 +160,33 @@
         var searchUrl = 'https://kinopoiskapiunofficial.tech/api/v2.1/films/search-by-keyword?keyword=' + 
                         encodeURIComponent(title) + (year ? '&year=' + year : '');
         
-        // Используем Lampa.Reguest с нативным методом для передачи заголовка X-API-KEY
         var net = new Lampa.Reguest();
+        var options = { headers: { 'X-API-KEY': kpKey } };
         
-        try {
-            // Проверяем наличие нативного метода
-            if (net.native) {
-                net.native(searchUrl, function(res) {
-                    // res — это уже распарсенный объект или строка
-                    var parsed = typeof res === 'string' ? parseJson(res) : res;
-                    if (parsed && parsed.films && parsed.films.length) {
-                        var film = parsed.films[0];
-                        callback(film.ratingImdb || null);
-                    } else {
-                        callback(null);
-                    }
-                }, function() { callback(null); }, false, {
-                    headers: { 'X-API-KEY': kpKey }
-                });
-            } else {
-                // Если нативного метода нет, пробуем fetch как запасной вариант
+        // Пытаемся использовать нативный метод Lampa для заголовков
+        if (net.native) {
+            net.native(searchUrl, function(res) {
+                var parsed = typeof res === 'string' ? parseJson(res) : res;
+                if (parsed && parsed.films && parsed.films.length) {
+                    callback(parsed.films[0].ratingImdb || null);
+                } else {
+                    callback(null);
+                }
+            }, function() { callback(null); }, false, options);
+        } else {
+            // Фоллбэк на fetch
+            try {
                 fetch(searchUrl, { headers: { 'X-API-KEY': kpKey } })
-                    .then(function(response) { return response.json(); })
+                    .then(function(r) { return r.json(); })
                     .then(function(res) {
                         if (res && res.films && res.films.length) {
-                            var film = res.films[0];
-                            callback(film.ratingImdb || null);
+                            callback(res.films[0].ratingImdb || null);
                         } else {
                             callback(null);
                         }
                     })
                     .catch(function() { callback(null); });
-            }
-        } catch (e) {
-            callback(null);
+            } catch(e) { callback(null); }
         }
     }
 
@@ -267,11 +260,9 @@
         } else {
             tryType(primaryType, function () { 
                 tryType(secondaryType, function () {
-                    // ===== ЕСЛИ TMDB НЕ ДАЛ imdb_id, ИДЕМ В КИНОПОИСК =====
+                    // ===== ЗДЕСЬ ВЫЗЫВАЕТСЯ КИНОПОИСК =====
                     queryKinopoiskForRating(data, primaryType, function (rating) {
-                        if (rating) {
-                            applyAndSave(cacheKey, rating);
-                        }
+                        if (rating) applyAndSave(cacheKey, rating);
                         finish();
                     });
                 }); 
