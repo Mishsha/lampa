@@ -1,8 +1,8 @@
 (function () {
     'use strict';
 
-    if (window.imdb_safe_loader_v6) return;
-    window.imdb_safe_loader_v6 = true;
+    if (window.imdb_safe_loader_v30) return;
+    window.imdb_safe_loader_v30 = true;
 
     // ===== 1. СТИЛИ =====
     var style = document.createElement('style');
@@ -161,11 +161,16 @@
         var view = task.view;
         var cacheKey = String(data.id);
         
+        // Берем ключ из настроек. Если его нет — просто выходим, не ломая приложение.
         var key = Lampa.Storage.get('imdb_omdb_key', ''); 
+        
+        if (!key || key === 'ВАШ_КЛЮЧ') { 
+            delete inProgress[cacheKey]; 
+            return done(); 
+        }
 
         var known = readKnownRating(cacheKey);
         if (known) { showBadge(view, known); delete inProgress[cacheKey]; return done(); }
-        if (!key) { delete inProgress[cacheKey]; return done(); }
 
         var primaryType = task.type || detectType(data, null);
         var secondaryType = primaryType === 'tv' ? 'movie' : 'tv';
