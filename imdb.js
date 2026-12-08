@@ -1,8 +1,8 @@
 (function () {
     'use strict';
 
-    if (window.imdb_settings_loaded) return;
-    window.imdb_settings_loaded = true;
+    if (window.imdb_settings_v4_loaded) return;
+    window.imdb_settings_v4_loaded = true;
 
     // ===== 1. СТИЛИ =====
     var style = document.createElement('style');
@@ -327,24 +327,33 @@
         });
     }, 800);
 
-    // ===== 8. НАСТРОЙКИ ЧЕРЕЗ ОФИЦИАЛЬНЫЙ API =====
+    // ===== 4. НАСТРОЙКИ ЧЕРЕЗ ОФИЦИАЛЬНЫЙ API (С СОЗДАНИЕМ КОМПОНЕНТА) =====
     function initSettings() {
-        if (!Lampa.SettingsApi) return;
-        
+        if (!Lampa.SettingsApi) {
+            console.log('IMDb Poster: SettingsApi not found');
+            return;
+        }
+
+        // 1. Создаем свой раздел в настройках
+        Lampa.SettingsApi.addComponent({
+            component: 'imdb_ratings_plugin',
+            name: 'IMDb Рейтинги',
+            icon: '<svg width="44" height="44" viewBox="0 0 24 24"><path fill="currentColor" d="M14.16 8.65v6.7h-1.7v-6.7h1.7zM5.94 8.65h-1.8v6.7h3.2v-1.65H5.94v-5.05zm10.49 0h-1.44v6.7h1.44v-6.7zm-5.2 0h-1.35l-1.12 3.82-1.1-3.82H6.3l1.56 5.06v1.64h1.7V13.7l1.67-5.05zM18.28 8.65h-1.74v6.7h1.74c1.12 0 1.8-.7 1.8-1.72v-3.26c0-1.02-.68-1.72-1.8-1.72zm.1 4.98h-.14v-3.33h.14c.2 0 .3.13.3.38v2.57c0 .25-.1.38-.3.38z"/></svg>'
+        });
+
+        // 2. Добавляем параметр (поле ввода) в этот раздел
         Lampa.SettingsApi.addParam({
-            component: 'interface',
+            component: 'imdb_ratings_plugin',
             param: {
                 name: 'imdb_omdb_key',
                 type: 'input',
-                values: '',
                 default: ''
             },
             field: {
                 name: 'API-ключ OMDb',
-                description: 'Получите бесплатный ключ на omdbapi.com и вставьте сюда для точных рейтингов IMDb'
+                description: 'Получите бесплатный ключ на omdbapi.com и вставьте сюда'
             },
             onChange: function() {
-                // При смене ключа очищаем кэш неудачных запросов, чтобы попробовать снова
                 Lampa.Noty.show('Ключ OMDb сохранен!');
                 setTimeout(function() {
                     $('.card').each(function () {
