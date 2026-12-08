@@ -9,7 +9,7 @@
     style.textContent = `
         /* СКРЫВАЕМ ВСЕ СТАНДАРТНЫЕ РЕЙТИНГИ (TMDB, CUB, Lampa) НА ПОСТЕРАХ */
         .card__vote { display: none !important; }
-        .card__rating { display: none !important; }
+        .card__rating { display: none !important; } /* На случай, если CUB использует этот класс */
 
         /* СКРЫВАЕМ СТАНДАРТНЫЕ РЕЙТИНГИ ВНУТРИ КАРТОЧКИ */
         .rate--tmdb, .rate--lampa, .rate--kp, .rate--imdb { display: none !important; }
