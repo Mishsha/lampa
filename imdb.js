@@ -1,8 +1,8 @@
 (function () {
     'use strict';
 
-    if (window.imdb_safe_loader_v26) return;
-    window.imdb_safe_loader_v26 = true;
+    if (window.imdb_safe_loader_v27) return;
+    window.imdb_safe_loader_v27 = true;
 
     // ===== 1. СТИЛИ =====
     var style = document.createElement('style');
@@ -147,7 +147,7 @@
         }, function () { if (err) err(); });
     }
 
-    // ===== 3. ЗАПАСНОЙ ДОНОР: KINODATA =====
+    // ===== 3. ЗАПАСНОЙ ДОНОР: KINODATA (ЧЕРЕЗ NATIVE) =====
     function queryKinodataForRating(data, type, callback) {
         var kdKey = Lampa.Storage.get('imdb_kd_key', '');
         if (!kdKey) return callback(null);
@@ -157,26 +157,17 @@
 
         var year = parseInt((data.release_date || data.first_air_date || '').substring(0, 4));
         
-        // Ищем фильм по названию в kinodata
         var searchUrl = 'https://api.kinodata.space/v1.3/titles?q=' + 
                         encodeURIComponent(title) + (year ? '&year=' + year : '') + '&fields=ratings';
         
-        // Используем fetch (как в rtg.js) для передачи заголовка X-API-Key
+        var net = new Lampa.Reguest();
+        // Используем нативный метод с заголовком X-API-Key
         try {
-            fetch(searchUrl, {
-                method: 'GET',
-                headers: {
-                    'X-API-Key': kdKey,
-                    'Content-Type': 'application/json'
-                }
-            })
-            .then(function(response) { return response.json(); })
-            .then(function(res) {
-                // kinodata возвращает массив результатов в res.titles или res.data
-                var items = res.titles || res.data || res;
+            net.native(searchUrl, function(res) {
+                var parsed = typeof res === 'string' ? parseJson(res) : res;
+                var items = parsed && (parsed.titles || parsed.data || parsed);
                 if (Array.isArray(items) && items.length) {
                     var film = items[0];
-                    // Рейтинг IMDb лежит в film.ratings.imdb.value
                     var imdbRating = null;
                     if (film.ratings && film.ratings.imdb && film.ratings.imdb.value) {
                         imdbRating = film.ratings.imdb.value;
@@ -187,9 +178,10 @@
                 } else {
                     callback(null);
                 }
-            })
-            .catch(function() { callback(null); });
-        } catch (e) {
+            }, function() { callback(null); }, false, {
+                headers: { 'X-API-Key': kdKey }
+            });
+        } catch(e) {
             callback(null);
         }
     }
