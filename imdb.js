@@ -1,19 +1,28 @@
 (function () {
     'use strict';
 
-    if (window.imdb_safe_loader_v6) return;
-    window.imdb_safe_loader_v6 = true;
+    if (window.imdb_safe_loader_v7) return;
+    window.imdb_safe_loader_v7 = true;
 
     // ===== 1. СТИЛИ =====
     var style = document.createElement('style');
     style.textContent = `
         /* СКРЫВАЕМ ВСЕ СТАНДАРТНЫЕ РЕЙТИНГИ (TMDB, CUB, Lampa) НА ПОСТЕРАХ */
         .card__vote { display: none !important; }
-        .card__rating { display: none !important; } /* На случай, если CUB использует этот класс */
+        .card__rating { display: none !important; }
 
-        /* СКРЫВАЕМ СТАНДАРТНЫЕ РЕЙТИНГИ ВНУТРИ КАРТОЧКИ */
+        /* СКРЫВАЕМ СТАНДАРТНЫЕ РЕЙТИНГИ ВНУТРИ КАРТОЧКИ ФИЛЬМА */
         .rate--tmdb, .rate--lampa, .rate--kp, .rate--imdb { display: none !important; }
         
+        /* СКРЫВАЕМ РЕЙТИНГ (ЗВЕЗДОЧКУ) В СПИСКАХ ТОРРЕНТОВ И ОНЛАЙН-МОДА */
+        .torrent-item__rating, 
+        .online-item__rating, 
+        .full-start__rating,
+        .full-start__stats .rating,
+        .full-start__info-left .rating { 
+            display: none !important; 
+        }
+
         /* Наш бейдж на постере */
         .imdb-poster-badge {
             position: absolute;
@@ -30,7 +39,7 @@
             line-height: 1.2;
         }
         
-        /* Наш бейдж внутри карточки */
+        /* Наш бейдж внутри карточки фильма */
         .imdb-custom-inside {
             display: inline-flex;
             align-items: center;
