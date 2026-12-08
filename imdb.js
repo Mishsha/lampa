@@ -1,8 +1,8 @@
 (function () {
     'use strict';
 
-    if (window.imdb_safe_loader_v4) return;
-    window.imdb_safe_loader_v4 = true;
+    if (window.imdb_safe_loader_v5) return;
+    window.imdb_safe_loader_v5 = true;
 
     // ===== 1. СТИЛИ =====
     var style = document.createElement('style');
@@ -98,6 +98,7 @@
         c[String(id)] = formatted;
         Lampa.Storage.set('imdb_poster_cache_v11', c);
 
+        // Мгновенно обновляем постеры на экране
         $('.card').each(function () {
             var cardEl = $(this);
             var inst = cardEl.data('card') || this.card;
@@ -151,7 +152,7 @@
         busy = true;
         var task = queue.shift();
         processTask(task, function () {
-            setTimeout(function () { busy = false; nextTask(); }, 100);
+            setTimeout(function () { busy = false; nextTask(); }, 200); // Чуть замедлили, чтобы не спамить API
         });
     }
 
@@ -333,7 +334,7 @@
 
     // ===== 8. ОФИЦИАЛЬНЫЕ НАСТРОЙКИ LAMPA =====
     function addSettings() {
-        if (!Lampa.SettingsApi) return; // Защита для очень старых версий
+        if (!Lampa.SettingsApi) return;
 
         Lampa.SettingsApi.addComponent({
             component: 'imdb_omdb_settings',
@@ -354,11 +355,9 @@
                 description: 'Введите ваш ключ с omdbapi.com'
             },
             onChange: function () {
-                // Очищаем кэш при смене ключа
                 Lampa.Storage.set('imdb_poster_cache_v11', {});
                 Lampa.Noty.show('Ключ сохранен. Кэш рейтингов очищен.');
                 
-                // Перерисовываем текущие карточки
                 setTimeout(function() {
                     $('.card').each(function () {
                         var cardEl = $(this);
