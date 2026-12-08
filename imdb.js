@@ -1,13 +1,13 @@
 (function () {
     'use strict';
 
-    if (window.imdb_safe_loader_v7) return;
-    window.imdb_safe_loader_v7 = true;
+    if (window.imdb_safe_loader_v9) return;
+    window.imdb_safe_loader_v9 = true;
 
     // ===== 1. СТИЛИ =====
     var style = document.createElement('style');
     style.textContent = `
-        /* СКРЫВАЕМ ВСЕ СТАНДАРТНЫЕ РЕЙТИНГИ (TMDB, CUB, Lampa) НА ПОСТЕРАХ */
+        /* СКРЫВАЕМ СТАНДАРТНЫЕ РЕЙТИНГИ НА ПОСТЕРАХ */
         .card__vote { display: none !important; }
         .card__rating { display: none !important; }
 
@@ -19,7 +19,8 @@
         .online-item__rating, 
         .full-start__rating,
         .full-start__stats .rating,
-        .full-start__info-left .rating { 
+        .full-start__info-left .rating,
+        .full-start__rate { 
             display: none !important; 
         }
 
@@ -412,4 +413,35 @@
             if (e.type === 'ready') start();
         });
     }
+
+    // ===== 10. ПОПЫТКА ЗАМЕНЫ РЕЙТИНГА В ТОРРЕНТАХ/ОНЛАЙН-МОДЕ =====
+    function replaceSidebarRating() {
+        var activity = Lampa.Activity.active();
+        if (!activity || !activity.movie || !activity.movie.id) return;
+        var movieId = activity.movie.id;
+        var rating = readKnownRating(movieId);
+        if (!rating) return;
+
+        // Ищем элемент со звездой в левой панели
+        var leftPanel = $('.full-start__info-left, .full-start__sidebar').first();
+        if (!leftPanel.length) return;
+
+        // Находим контейнер с рейтингом внутри левой панели
+        var ratingContainer = leftPanel.find('*').filter(function() {
+            return $(this).text().trim().match(/^[0-9.,]+$/) && ($(this).parent().find('svg').length || $(this).prev().is('svg'));
+        }).first();
+
+        if (ratingContainer.length) {
+            ratingContainer.text(rating);
+        }
+    }
+
+    // Пытаемся заменить при открытии торрентов или онлайн-мода
+    var sidebarObserver = setInterval(function() {
+        var active = Lampa.Activity.active();
+        if (active && (active.component === 'torrents' || active.component === 'online')) {
+            replaceSidebarRating();
+        }
+    }, 1000);
+
 })();
