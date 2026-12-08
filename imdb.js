@@ -1,8 +1,8 @@
 (function () {
     'use strict';
 
-    if (window.imdb_safe_loader_v28) return;
-    window.imdb_safe_loader_v28 = true;
+    if (window.imdb_safe_loader_v6) return;
+    window.imdb_safe_loader_v6 = true;
 
     // ===== 1. СТИЛИ =====
     var style = document.createElement('style');
@@ -147,66 +147,6 @@
         }, function () { if (err) err(); });
     }
 
-    // ===== 3. GRAPHQL IMDb (ВНУТРЕННИЙ API) =====
-    function queryImdbGraphQL(title, year, type, callback) {
-        if (!title) return callback(null);
-
-        var query = `
-            query {
-              mainSearch(first: 5, options: {
-                searchTerm: "${title.replace(/"/g, '\\"')}",
-                type: ${type === 'tv' ? 'TV_SERIES' : 'MOVIE'},
-                ${year ? `releaseDate: { startDate: "${year}-01-01", endDate: "${year}-12-31" }` : ''}
-              }) {
-                edges {
-                  node {
-                    entity {
-                      ... on Title {
-                        id
-                        ratingsSummary { aggregateRating }
-                      }
-                    }
-                  }
-                }
-              }
-            }
-        `;
-
-        var payload = JSON.stringify({ query: query });
-
-        try {
-            fetch('https://caching.graphql.imdb.com/', {
-                method: 'POST',
-                headers: {
-                    'Content-Type': 'application/json',
-                    'origin': 'https://www.imdb.com',
-                    'referer': 'https://www.imdb.com/',
-                    'x-imdb-client-name': 'imdb-web-next',
-                    'x-imdb-user-language': 'en-US',
-                    'x-imdb-user-country': 'US'
-                },
-                body: payload
-            })
-            .then(function(response) { return response.json(); })
-            .then(function(res) {
-                if (res && res.data && res.data.mainSearch && res.data.mainSearch.edges && res.data.mainSearch.edges.length) {
-                    var edge = res.data.mainSearch.edges[0];
-                    if (edge.node && edge.node.entity && edge.node.entity.ratingsSummary) {
-                        var rating = edge.node.entity.ratingsSummary.aggregateRating;
-                        if (rating) {
-                            callback(rating);
-                            return;
-                        }
-                    }
-                }
-                callback(null);
-            })
-            .catch(function() { callback(null); });
-        } catch (e) {
-            callback(null);
-        }
-    }
-
     function nextTask() {
         if (busy || !queue.length) return;
         busy = true;
@@ -230,9 +170,6 @@
         var primaryType = task.type || detectType(data, null);
         var secondaryType = primaryType === 'tv' ? 'movie' : 'tv';
         var host = 'www.' + 'omdbapi' + '.com';
-
-        var title = data.title || data.name || data.original_title || data.original_name;
-        var year = parseInt((data.release_date || data.first_air_date || '').substring(0, 4));
 
         function finish() { delete inProgress[cacheKey]; done(); }
 
@@ -278,17 +215,7 @@
                 tryType(primaryType, function () { tryType(secondaryType, finish); });
             });
         } else {
-            tryType(primaryType, function () { 
-                tryType(secondaryType, function () {
-                    // ===== GRAPHQL IMDb =====
-                    queryImdbGraphQL(title, year, primaryType, function (rating) {
-                        if (rating) {
-                            applyAndSave(cacheKey, rating);
-                        }
-                        finish();
-                    });
-                }); 
-            });
+            tryType(primaryType, function () { tryType(secondaryType, finish); });
         }
     }
 
@@ -304,7 +231,7 @@
         nextTask();
     }
 
-    // ===== 4. БЕЗОПАСНАЯ ЗАГРУЗКА LISTENER-EXTENSIONS =====
+    // ===== 3. БЕЗОПАСНАЯ ЗАГРУЗКА LISTENER-EXTENSIONS =====
     function loadListenerExtensions(callback) {
         if (window.lampa_listener_extensions) { callback(); return; }
         var script = document.createElement('script');
@@ -323,7 +250,7 @@
         document.head.appendChild(script);
     }
 
-    // ===== 5. ПОДПИСКИ =====
+    // ===== 4. ПОДПИСКИ =====
     function subscribeToEvents() {
         Lampa.Listener.follow('card', function (e) {
             if (e.type !== 'build' || !e.object) return;
@@ -348,7 +275,7 @@
         });
     }
 
-    // ===== 6. ВСТАВКА ВНУТРИ КАРТОЧКИ =====
+    // ===== 5. ВСТАВКА ВНУТРИ КАРТОЧКИ =====
     function injectInside(render, rating) {
         if (!rating) return;
         var target = render.find('.full-start__pg, .full-start__status, .full-start__tags').first();
@@ -365,7 +292,7 @@
         target.before(html);
     }
 
-    // ===== 7. ОТКРЫТИЕ КАРТОЧКИ =====
+    // ===== 6. ОТКРЫТИЕ КАРТОЧКИ =====
     Lampa.Listener.follow('full', function (e) {
         if ((e.type === 'complite' || e.type === 'complete') && e.data && e.data.movie) {
             var mov = e.data.movie;
@@ -387,7 +314,7 @@
         }
     });
 
-    // ===== 8. ЖЕЛЕЗОБЕТОННЫЙ ИНТЕРВАЛ =====
+    // ===== 7. ЖЕЛЕЗОБЕТОННЫЙ ИНТЕРВАЛ =====
     setInterval(function () {
         $('.card').each(function () {
             var cardEl = $(this);
@@ -405,7 +332,7 @@
         });
     }, 800);
 
-    // ===== 9. НАСТРОЙКИ =====
+    // ===== 8. ОФИЦИАЛЬНЫЕ НАСТРОЙКИ LAMPA =====
     function addSettings() {
         if (!Lampa.SettingsApi) return;
 
@@ -418,15 +345,15 @@
         Lampa.SettingsApi.addParam({
             component: 'imdb_omdb_settings',
             param: { name: 'imdb_omdb_key', type: 'input', values: '', default: '' },
-            field: { name: 'API-ключ OMDb', description: 'Введите ваш ключ с omdbapi.com (для TMDB-фильмов)' },
+            field: { name: 'API-ключ OMDb', description: 'Введите ваш ключ с omdbapi.com' },
             onChange: function () {
                 Lampa.Storage.set('imdb_poster_cache_v11', {});
-                Lampa.Noty.show('Ключ OMDb сохранен. Кэш очищен.');
+                Lampa.Noty.show('Ключ сохранен. Кэш рейтингов очищен.');
             }
         });
     }
 
-    // ===== 10. ЗАПУСК =====
+    // ===== 9. ЗАПУСК =====
     function start() {
         loadListenerExtensions(subscribeToEvents);
         addSettings();
