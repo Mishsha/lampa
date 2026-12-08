@@ -1,25 +1,48 @@
 (function () {
     'use strict';
 
-    if (window.imdb_safe_loader_v19) return;
-    window.imdb_safe_loader_v19 = true;
+    if (window.imdb_safe_loader_v6) return;
+    window.imdb_safe_loader_v6 = true;
 
+    // ===== 1. СТИЛИ =====
     var style = document.createElement('style');
     style.textContent = `
-        .card__vote, .card__rating { display: none !important; }
+        /* СКРЫВАЕМ ВСЕ СТАНДАРТНЫЕ РЕЙТИНГИ (TMDB, CUB, Lampa) НА ПОСТЕРАХ */
+        .card__vote { display: none !important; }
+        .card__rating { display: none !important; }
+
+        /* СКРЫВАЕМ СТАНДАРТНЫЕ РЕЙТИНГИ ВНУТРИ КАРТОЧКИ */
         .rate--tmdb, .rate--lampa, .rate--kp, .rate--imdb { display: none !important; }
+        
+        /* Наш бейдж на постере */
         .imdb-poster-badge {
-            position: absolute; right: 0.4em; bottom: 0.4em;
-            background: rgba(0,0,0,0.85); color: #f5c518;
-            font-weight: 700; font-size: 0.85em;
-            padding: 0.15em 0.45em; border-radius: 0.3em;
-            z-index: 10; pointer-events: none; line-height: 1.2;
+            position: absolute;
+            right: 0.4em;
+            bottom: 0.4em;
+            background: rgba(0,0,0,0.85);
+            color: #f5c518;
+            font-weight: 700;
+            font-size: 0.85em;
+            padding: 0.15em 0.45em;
+            border-radius: 0.3em;
+            z-index: 10;
+            pointer-events: none;
+            line-height: 1.2;
         }
+        
+        /* Наш бейдж внутри карточки */
         .imdb-custom-inside {
-            display: inline-flex; align-items: center;
-            background: rgba(245, 197, 24, 0.15); border: 1px solid rgba(245, 197, 24, 0.4);
-            color: #f5c518; padding: 4px 10px; border-radius: 6px;
-            font-weight: bold; font-size: 0.95em; margin-right: 10px; vertical-align: middle;
+            display: inline-flex;
+            align-items: center;
+            background: rgba(245, 197, 24, 0.15);
+            border: 1px solid rgba(245, 197, 24, 0.4);
+            color: #f5c518;
+            padding: 4px 10px;
+            border-radius: 6px;
+            font-weight: bold;
+            font-size: 0.95em;
+            margin-right: 10px;
+            vertical-align: middle;
         }
         .imdb-custom-inside svg { width: 16px; height: 16px; margin-right: 5px; fill: #f5c518; }
     `;
@@ -29,7 +52,7 @@
     var busy = false;
     var inProgress = {};
 
-    // ===== БАЗОВЫЕ ФУНКЦИИ =====
+    // ===== 2. БАЗОВЫЕ ФУНКЦИИ =====
     function showBadge(view, rating) {
         if (!rating || rating === 'N/A' || rating === '0.0' || !view || !view.length) return;
         var existing = view.find('.imdb-poster-badge');
@@ -45,8 +68,23 @@
         return res;
     }
 
-    function detectType(d) {
-        if (d.name || d.original_name || d.first_air_date || d.number_of_seasons) return 'tv';
+    function findFullData(d) {
+        var fav = Lampa.Storage.get('favorite', {});
+        var list = (fav && Array.isArray(fav.card)) ? fav.card : [];
+        for (var i = 0; i < list.length; i++) {
+            if (list[i] && list[i].id == d.id) return list[i];
+        }
+        return d;
+    }
+
+    function detectType(d, cardEl) {
+        if (cardEl && cardEl.length) {
+            var badge = cardEl.find('.card__type').text().toLowerCase();
+            if (badge.indexOf('сериал') !== -1 || badge.indexOf('tv') !== -1) return 'tv';
+            if (badge.indexOf('фильм') !== -1 || badge.indexOf('movie') !== -1) return 'movie';
+        }
+        var full = findFullData(d);
+        if (full.method === 'tv' || full.type === 'tv' || full.name || full.original_name || full.first_air_date || full.number_of_seasons) return 'tv';
         return 'movie';
     }
 
@@ -64,9 +102,9 @@
         if (isNaN(val) || val <= 0) return;
         var formatted = val.toFixed(1);
 
-        var c = Lampa.Storage.cache('imdb_poster_cache_v19', 1000, {});
+        var c = Lampa.Storage.cache('imdb_poster_cache_v11', 1000, {});
         c[String(id)] = formatted;
-        Lampa.Storage.set('imdb_poster_cache_v19', c);
+        Lampa.Storage.set('imdb_poster_cache_v11', c);
 
         $('.card').each(function () {
             var cardEl = $(this);
@@ -79,8 +117,31 @@
         if (openRender.length) injectInside(openRender, formatted);
     }
 
+    function readRtgExact(id) {
+        var rtg = Lampa.Storage.get('rtg_ratings_cache', {});
+        var imdbCache = Lampa.Storage.get('rtg_imdb_cache', {});
+        var keys = ['rtg_movie_' + id, 'rtg_tv_' + id];
+        if (imdbCache['tv_' + id] && imdbCache['tv_' + id].imdb_id) keys.unshift('rtg_tv_' + imdbCache['tv_' + id].imdb_id);
+        if (imdbCache['movie_' + id] && imdbCache['movie_' + id].imdb_id) keys.unshift('rtg_movie_' + imdbCache['movie_' + id].imdb_id);
+
+        for (var i = 0; i < keys.length; i++) {
+            var entry = rtg[keys[i]];
+            if (entry && entry.data && entry.data.imdb_display) {
+                var val = parseFloat(String(entry.data.imdb_display).replace(',', '.'));
+                if (!isNaN(val) && val > 0) return val.toFixed(1);
+            }
+        }
+        return null;
+    }
+
     function readKnownRating(id) {
-        var c2 = Lampa.Storage.cache('imdb_poster_cache_v19', 1000, {});
+        var exact = readRtgExact(id);
+        if (exact) {
+            var c = Lampa.Storage.cache('imdb_poster_cache_v11', 1000, {});
+            if (c[String(id)] !== exact) { c[String(id)] = exact; Lampa.Storage.set('imdb_poster_cache_v11', c); }
+            return exact;
+        }
+        var c2 = Lampa.Storage.cache('imdb_poster_cache_v11', 1000, {});
         if (c2[String(id)]) return c2[String(id)];
         return null;
     }
@@ -103,7 +164,7 @@
     }
 
     function processTask(task, done) {
-        var data = task.data;
+        var data = findFullData(task.data);
         var view = task.view;
         var cacheKey = String(data.id);
         
@@ -113,37 +174,55 @@
         if (known) { showBadge(view, known); delete inProgress[cacheKey]; return done(); }
         if (!key) { delete inProgress[cacheKey]; return done(); }
 
-        var type = task.type || detectType(data);
+        var primaryType = task.type || detectType(data, null);
+        var secondaryType = primaryType === 'tv' ? 'movie' : 'tv';
+        var host = 'www.' + 'omdbapi' + '.com';
 
         function finish() { delete inProgress[cacheKey]; done(); }
 
-        // 1. Прямой ID
-        var directId = data.imdb_id || (data.external_ids && data.external_ids.imdb_id);
-        if (directId) return queryOmdb(directId);
-
-        // 2. Пытаемся через TMDB (как в rtg.js)
-        var u1 = buildTmdbUrl(type + '/' + data.id + '/external_ids');
-        getJson(u1, function (res) {
-            var im = res && res.imdb_id;
-            if (im) return queryOmdb(im);
-            
-            // Если TMDB не дал ID, пробуем альтернативный запрос
-            var u2 = buildTmdbUrl(type + '/' + data.id, 'append_to_response=external_ids');
-            getJson(u2, function (res2) {
-                var im2 = res2 && (res2.imdb_id || (res2.external_ids && res2.external_ids.imdb_id));
-                if (im2) queryOmdb(im2);
-                else finish();
-            }, finish);
-        }, finish);
-
-        function queryOmdb(imdbId) {
+        function queryOmdbById(imdbId, onSuccess, onFail) {
+            if (!imdbId) return onFail();
             var q = '?' + 'apikey=' + encodeURIComponent(key) + '&i=' + encodeURIComponent(imdbId);
-            getJson('https://www.omdbapi.com/' + q, function (res) {
-                if (res && res.imdbRating && res.imdbRating !== 'N/A') {
-                    applyAndSave(cacheKey, res.imdbRating);
+            getJson('https://' + host + '/' + q, function (res) {
+                if (res && res.imdbRating && res.imdbRating !== 'N/A') onSuccess(res.imdbRating);
+                else onFail();
+            }, onFail);
+        }
+
+        function tryType(t, onFail) {
+            var u1 = buildTmdbUrl(t + '/' + data.id + '/external_ids');
+            var u2 = buildTmdbUrl(t + '/' + data.id, 'append_to_response=external_ids');
+            getJson(u1, function (res) {
+                var im = res && res.imdb_id;
+                if (im) {
+                    queryOmdbById(im, function (rating) { applyAndSave(data.id, rating); finish(); }, onFail);
+                } else {
+                    getJson(u2, function (res2) {
+                        var im2 = res2 && (res2.imdb_id || (res2.external_ids && res2.external_ids.imdb_id));
+                        if (im2) queryOmdbById(im2, function (rating) { applyAndSave(data.id, rating); finish(); }, onFail);
+                        else onFail();
+                    }, onFail);
                 }
-                finish();
-            }, finish);
+            }, function () {
+                getJson(u2, function (res2) {
+                    var im2 = res2 && (res2.imdb_id || (res2.external_ids && res2.external_ids.imdb_id));
+                    if (im2) queryOmdbById(im2, function (rating) { applyAndSave(data.id, rating); finish(); }, onFail);
+                    else onFail();
+                }, onFail);
+            });
+        }
+
+        var imdbCache = Lampa.Storage.get('rtg_imdb_cache', {});
+        var savedImdb = data.imdb_id ||
+            (imdbCache[primaryType + '_' + data.id] && imdbCache[primaryType + '_' + data.id].imdb_id) ||
+            (imdbCache[secondaryType + '_' + data.id] && imdbCache[secondaryType + '_' + data.id].imdb_id);
+
+        if (savedImdb) {
+            queryOmdbById(savedImdb, function (rating) { applyAndSave(data.id, rating); finish(); }, function () {
+                tryType(primaryType, function () { tryType(secondaryType, finish); });
+            });
+        } else {
+            tryType(primaryType, function () { tryType(secondaryType, finish); });
         }
     }
 
@@ -155,10 +234,11 @@
         if (known) { showBadge(view, known); return; }
         if (inProgress[cacheKey]) return;
         inProgress[cacheKey] = true;
-        queue.push({ data: data, view: view, type: detectType(data) });
+        queue.push({ data: data, view: view, type: detectType(data, cardEl) });
         nextTask();
     }
 
+    // ===== 3. БЕЗОПАСНАЯ ЗАГРУЗКА LISTENER-EXTENSIONS =====
     function loadListenerExtensions(callback) {
         if (window.lampa_listener_extensions) { callback(); return; }
         var script = document.createElement('script');
@@ -177,6 +257,7 @@
         document.head.appendChild(script);
     }
 
+    // ===== 4. ПОДПИСКИ =====
     function subscribeToEvents() {
         Lampa.Listener.follow('card', function (e) {
             if (e.type !== 'build' || !e.object) return;
@@ -201,6 +282,7 @@
         });
     }
 
+    // ===== 5. ВСТАВКА ВНУТРИ КАРТОЧКИ =====
     function injectInside(render, rating) {
         if (!rating) return;
         var target = render.find('.full-start__pg, .full-start__status, .full-start__tags').first();
@@ -217,6 +299,7 @@
         target.before(html);
     }
 
+    // ===== 6. ОТКРЫТИЕ КАРТОЧКИ =====
     Lampa.Listener.follow('full', function (e) {
         if ((e.type === 'complite' || e.type === 'complete') && e.data && e.data.movie) {
             var mov = e.data.movie;
@@ -238,6 +321,7 @@
         }
     });
 
+    // ===== 7. ЖЕЛЕЗОБЕТОННЫЙ ИНТЕРВАЛ =====
     setInterval(function () {
         $('.card').each(function () {
             var cardEl = $(this);
@@ -255,27 +339,61 @@
         });
     }, 800);
 
+    // ===== 8. ОФИЦИАЛЬНЫЕ НАСТРОЙКИ LAMPA =====
     function addSettings() {
         if (!Lampa.SettingsApi) return;
+
         Lampa.SettingsApi.addComponent({
             component: 'imdb_omdb_settings',
             name: 'IMDb Рейтинги',
             icon: '<svg viewBox="0 0 24 24"><path fill="currentColor" d="M14.16 8.65v6.7h-1.7v-6.7h1.7zM5.94 8.65h-1.8v6.7h3.2v-1.65H5.94v-5.05zm10.49 0h-1.44v6.7h1.44v-6.7zm-5.2 0h-1.35l-1.12 3.82-1.1-3.82H6.3l1.56 5.06v1.64h1.7V13.7l1.67-5.05zM18.28 8.65h-1.74v6.7h1.74c1.12 0 1.8-.7 1.8-1.72v-3.26c0-1.02-.68-1.72-1.8-1.72zm.1 4.98h-.14v-3.33h.14c.2 0 .3.13.3.38v2.57c0 .25-.1.38-.3.38z"/></svg>'
         });
+
         Lampa.SettingsApi.addParam({
             component: 'imdb_omdb_settings',
-            param: { name: 'imdb_omdb_key', type: 'input', values: '', default: '' },
-            field: { name: 'API-ключ OMDb', description: 'Введите ваш ключ с omdbapi.com' },
+            param: {
+                name: 'imdb_omdb_key',
+                type: 'input',
+                values: '',
+                default: ''
+            },
+            field: {
+                name: 'API-ключ OMDb',
+                description: 'Введите ваш ключ с omdbapi.com'
+            },
             onChange: function () {
-                Lampa.Storage.set('imdb_poster_cache_v19', {});
-                Lampa.Noty.show('Ключ сохранен. Кэш очищен.');
+                Lampa.Storage.set('imdb_poster_cache_v11', {});
+                Lampa.Noty.show('Ключ сохранен. Кэш рейтингов очищен.');
+                
+                setTimeout(function() {
+                    $('.card').each(function () {
+                        var cardEl = $(this);
+                        var inst = cardEl.data('card') || this.card;
+                        if (inst && inst.data) {
+                            var v = cardEl.find('.card__view');
+                            if (v.length) enqueue(inst.data, v, cardEl);
+                        }
+                    });
+                }, 500);
             }
         });
     }
 
+    // ===== 9. ЗАПУСК ВСЕГО =====
     function start() {
         loadListenerExtensions(subscribeToEvents);
         addSettings();
+        
+        setTimeout(function() {
+            $('.card').each(function() {
+                var cardEl = $(this);
+                var inst = cardEl.data('card') || this.card;
+                if (inst && inst.data) {
+                    var v = inst.render().find('.card__view');
+                    if (v.length) enqueue(inst.data, v, inst.render());
+                }
+            });
+        }, 2000);
     }
 
     if (window.appready) {
