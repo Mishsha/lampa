@@ -1,14 +1,12 @@
 (function () {
     'use strict';
 
-    if (window.imdb_safe_loader_v11) return;
-    window.imdb_safe_loader_v11 = true;
+    if (window.imdb_safe_loader_v12) return;
+    window.imdb_safe_loader_v12 = true;
 
-    // ===== 1. СТИЛИ =====
     var style = document.createElement('style');
     style.textContent = `
-        .card__vote { display: none !important; }
-        .card__rating { display: none !important; }
+        .card__vote, .card__rating { display: none !important; }
         .rate--tmdb, .rate--lampa, .rate--kp, .rate--imdb { display: none !important; }
         .imdb-poster-badge {
             position: absolute; right: 0.4em; bottom: 0.4em;
@@ -31,7 +29,6 @@
     var busy = false;
     var inProgress = {};
 
-    // ===== 2. БАЗОВЫЕ ФУНКЦИИ =====
     function showBadge(view, rating) {
         if (!rating || rating === 'N/A' || rating === '0.0' || !view || !view.length) return;
         var existing = view.find('.imdb-poster-badge');
@@ -47,12 +44,7 @@
         return res;
     }
 
-    function detectType(d, cardEl) {
-        if (cardEl && cardEl.length) {
-            var badge = cardEl.find('.card__type').text().toLowerCase();
-            if (badge.indexOf('сериал') !== -1 || badge.indexOf('tv') !== -1) return 'tv';
-            if (badge.indexOf('фильм') !== -1 || badge.indexOf('movie') !== -1) return 'movie';
-        }
+    function detectType(d) {
         if (d.name || d.original_name || d.first_air_date || d.number_of_seasons) return 'tv';
         return 'movie';
     }
@@ -109,7 +101,6 @@
         });
     }
 
-    // ===== 3. ОСНОВНАЯ ЛОГИКА =====
     function processTask(task, done) {
         var data = task.data;
         var view = task.view;
@@ -121,42 +112,51 @@
         if (known) { showBadge(view, known); delete inProgress[cacheKey]; return done(); }
         if (!key) { delete inProgress[cacheKey]; return done(); }
 
-        var type = task.type || detectType(data, null);
+        var type = task.type || detectType(data);
+        var title = data.title || data.name || data.original_title || data.original_name;
+        var year = (data.release_date || data.first_air_date || '').substring(0, 4);
 
         function finish() { delete inProgress[cacheKey]; done(); }
 
-        // 1. Сначала ищем IMDb ID прямо в данных (CUB часто отдает его)
+        // 1. Прямой IMDb ID из данных CUB
         var imdbId = data.imdb_id || (data.external_ids && data.external_ids.imdb_id);
+        if (imdbId) return queryOmdb(imdbId);
 
-        // 2. Если нет, пробуем через TMDB, но не по ID, а по названию
-        if (!imdbId) {
-            var title = data.title || data.name || data.original_title || data.original_name;
-            var year = (data.release_date || data.first_air_date || '').substring(0, 4);
-            
-            if (!title) { finish(); return; }
+        // 2. Попытка через TMDB (вдруг ID совпадает)
+        var u1 = buildTmdbUrl(type + '/' + data.id + '/external_ids');
+        getJson(u1, function(res) {
+            var im = res && res.imdb_id;
+            if (im) return queryOmdb(im);
 
-            var queryUrl = buildTmdbUrl('search/' + type, 'query=' + encodeURIComponent(title) + (year ? '&year=' + year : ''));
+            // 3. Поиск в TMDB по названию
+            if (!title) return tryOmdbByName();
             
-            getJson(queryUrl, function(res) {
-                if (res && res.results && res.results.length) {
-                    // Берем первый результат
-                    var foundId = res.results[0].id;
-                    // Теперь запрашиваем external_ids уже по правильному TMDB ID
-                    var u1 = buildTmdbUrl(type + '/' + foundId + '/external_ids');
-                    getJson(u1, function(res2) {
-                        var im = res2 && res2.imdb_id;
-                        if (im) {
-                            queryOmdb(im);
-                        } else {
-                            finish();
-                        }
-                    }, finish);
+            var searchUrl = buildTmdbUrl('search/' + type, 'query=' + encodeURIComponent(title) + (year ? '&year=' + year : ''));
+            getJson(searchUrl, function(res2) {
+                if (res2 && res2.results && res2.results.length) {
+                    var foundId = res2.results[0].id;
+                    var u2 = buildTmdbUrl(type + '/' + foundId + '/external_ids');
+                    getJson(u2, function(res3) {
+                        var im2 = res3 && res3.imdb_id;
+                        if (im2) queryOmdb(im2);
+                        else tryOmdbByName();
+                    }, tryOmdbByName);
                 } else {
-                    finish();
+                    tryOmdbByName();
                 }
+            }, tryOmdbByName);
+        }, tryOmdbByName);
+
+        // 4. Прямой поиск в OMDb по названию
+        function tryOmdbByName() {
+            if (!title) return finish();
+            var q = '?' + 'apikey=' + encodeURIComponent(key) + '&t=' + encodeURIComponent(title) + (year ? '&y=' + year : '');
+            getJson('https://www.omdbapi.com/' + q, function(res) {
+                if (res && res.imdbRating && res.imdbRating !== 'N/A') {
+                    applyAndSave(cacheKey, res.imdbRating);
+                }
+                finish();
             }, finish);
-        } else {
-            queryOmdb(imdbId);
         }
 
         function queryOmdb(imdbId) {
@@ -164,9 +164,11 @@
             getJson('https://www.omdbapi.com/' + q, function (res) {
                 if (res && res.imdbRating && res.imdbRating !== 'N/A') {
                     applyAndSave(cacheKey, res.imdbRating);
+                } else {
+                    tryOmdbByName(); // Если по ID пусто, пробуем по названию
                 }
                 finish();
-            }, finish);
+            }, tryOmdbByName);
         }
     }
 
@@ -182,7 +184,6 @@
         nextTask();
     }
 
-    // ===== 4. ПОДПИСКИ =====
     function loadListenerExtensions(callback) {
         if (window.lampa_listener_extensions) { callback(); return; }
         var script = document.createElement('script');
@@ -225,7 +226,6 @@
         });
     }
 
-    // ===== 5. ВСТАВКА ВНУТРИ КАРТОЧКИ =====
     function injectInside(render, rating) {
         if (!rating) return;
         var target = render.find('.full-start__pg, .full-start__status, .full-start__tags').first();
@@ -242,7 +242,6 @@
         target.before(html);
     }
 
-    // ===== 6. ОТКРЫТИЕ КАРТОЧКИ =====
     Lampa.Listener.follow('full', function (e) {
         if ((e.type === 'complite' || e.type === 'complete') && e.data && e.data.movie) {
             var mov = e.data.movie;
@@ -264,7 +263,6 @@
         }
     });
 
-    // ===== 7. ИНТЕРВАЛ =====
     setInterval(function () {
         $('.card').each(function () {
             var cardEl = $(this);
@@ -282,7 +280,6 @@
         });
     }, 800);
 
-    // ===== 8. НАСТРОЙКИ =====
     function addSettings() {
         if (!Lampa.SettingsApi) return;
         Lampa.SettingsApi.addComponent({
@@ -301,7 +298,6 @@
         });
     }
 
-    // ===== 9. ЗАПУСК =====
     function start() {
         loadListenerExtensions(subscribeToEvents);
         addSettings();
