@@ -1,8 +1,8 @@
 (function () {
     'use strict';
 
-    if (window.imdb_safe_loader_v27) return;
-    window.imdb_safe_loader_v27 = true;
+    if (window.imdb_safe_loader_v28) return;
+    window.imdb_safe_loader_v28 = true;
 
     // ===== 1. СТИЛИ =====
     var style = document.createElement('style');
@@ -45,7 +45,7 @@
     var busy = false;
     var inProgress = {};
 
-    // ===== 2. БАЗОВЫЕ ФУНКЦИИ (ВАШ РАБОЧИЙ КОД) =====
+    // ===== 2. БАЗОВЫЕ ФУНКЦИИ =====
     function showBadge(view, rating) {
         if (!rating || rating === 'N/A' || rating === '0.0' || !view || !view.length) return;
         var existing = view.find('.imdb-poster-badge');
@@ -147,41 +147,62 @@
         }, function () { if (err) err(); });
     }
 
-    // ===== 3. ЗАПАСНОЙ ДОНОР: KINODATA (ЧЕРЕЗ NATIVE) =====
-    function queryKinodataForRating(data, type, callback) {
-        var kdKey = Lampa.Storage.get('imdb_kd_key', '');
-        if (!kdKey) return callback(null);
-
-        var title = data.title || data.name || data.original_title || data.original_name;
+    // ===== 3. GRAPHQL IMDb (ВНУТРЕННИЙ API) =====
+    function queryImdbGraphQL(title, year, type, callback) {
         if (!title) return callback(null);
 
-        var year = parseInt((data.release_date || data.first_air_date || '').substring(0, 4));
-        
-        var searchUrl = 'https://api.kinodata.space/v1.3/titles?q=' + 
-                        encodeURIComponent(title) + (year ? '&year=' + year : '') + '&fields=ratings';
-        
-        var net = new Lampa.Reguest();
-        // Используем нативный метод с заголовком X-API-Key
-        try {
-            net.native(searchUrl, function(res) {
-                var parsed = typeof res === 'string' ? parseJson(res) : res;
-                var items = parsed && (parsed.titles || parsed.data || parsed);
-                if (Array.isArray(items) && items.length) {
-                    var film = items[0];
-                    var imdbRating = null;
-                    if (film.ratings && film.ratings.imdb && film.ratings.imdb.value) {
-                        imdbRating = film.ratings.imdb.value;
-                    } else if (film.rating_imdb) {
-                        imdbRating = film.rating_imdb;
+        var query = `
+            query {
+              mainSearch(first: 5, options: {
+                searchTerm: "${title.replace(/"/g, '\\"')}",
+                type: ${type === 'tv' ? 'TV_SERIES' : 'MOVIE'},
+                ${year ? `releaseDate: { startDate: "${year}-01-01", endDate: "${year}-12-31" }` : ''}
+              }) {
+                edges {
+                  node {
+                    entity {
+                      ... on Title {
+                        id
+                        ratingsSummary { aggregateRating }
+                      }
                     }
-                    callback(imdbRating);
-                } else {
-                    callback(null);
+                  }
                 }
-            }, function() { callback(null); }, false, {
-                headers: { 'X-API-Key': kdKey }
-            });
-        } catch(e) {
+              }
+            }
+        `;
+
+        var payload = JSON.stringify({ query: query });
+
+        try {
+            fetch('https://caching.graphql.imdb.com/', {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json',
+                    'origin': 'https://www.imdb.com',
+                    'referer': 'https://www.imdb.com/',
+                    'x-imdb-client-name': 'imdb-web-next',
+                    'x-imdb-user-language': 'en-US',
+                    'x-imdb-user-country': 'US'
+                },
+                body: payload
+            })
+            .then(function(response) { return response.json(); })
+            .then(function(res) {
+                if (res && res.data && res.data.mainSearch && res.data.mainSearch.edges && res.data.mainSearch.edges.length) {
+                    var edge = res.data.mainSearch.edges[0];
+                    if (edge.node && edge.node.entity && edge.node.entity.ratingsSummary) {
+                        var rating = edge.node.entity.ratingsSummary.aggregateRating;
+                        if (rating) {
+                            callback(rating);
+                            return;
+                        }
+                    }
+                }
+                callback(null);
+            })
+            .catch(function() { callback(null); });
+        } catch (e) {
             callback(null);
         }
     }
@@ -209,6 +230,9 @@
         var primaryType = task.type || detectType(data, null);
         var secondaryType = primaryType === 'tv' ? 'movie' : 'tv';
         var host = 'www.' + 'omdbapi' + '.com';
+
+        var title = data.title || data.name || data.original_title || data.original_name;
+        var year = parseInt((data.release_date || data.first_air_date || '').substring(0, 4));
 
         function finish() { delete inProgress[cacheKey]; done(); }
 
@@ -256,8 +280,8 @@
         } else {
             tryType(primaryType, function () { 
                 tryType(secondaryType, function () {
-                    // ===== ЕСЛИ TMDB НЕ ДАЛ imdb_id, ИДЕМ В KINODATA =====
-                    queryKinodataForRating(data, primaryType, function (rating) {
+                    // ===== GRAPHQL IMDb =====
+                    queryImdbGraphQL(title, year, primaryType, function (rating) {
                         if (rating) {
                             applyAndSave(cacheKey, rating);
                         }
@@ -394,20 +418,10 @@
         Lampa.SettingsApi.addParam({
             component: 'imdb_omdb_settings',
             param: { name: 'imdb_omdb_key', type: 'input', values: '', default: '' },
-            field: { name: 'API-ключ OMDb', description: 'Введите ваш ключ с omdbapi.com' },
+            field: { name: 'API-ключ OMDb', description: 'Введите ваш ключ с omdbapi.com (для TMDB-фильмов)' },
             onChange: function () {
                 Lampa.Storage.set('imdb_poster_cache_v11', {});
                 Lampa.Noty.show('Ключ OMDb сохранен. Кэш очищен.');
-            }
-        });
-
-        Lampa.SettingsApi.addParam({
-            component: 'imdb_omdb_settings',
-            param: { name: 'imdb_kd_key', type: 'input', values: '', default: '' },
-            field: { name: 'API-ключ Kinodata', description: 'Введите ключ с kinodata.space (запасной вариант)' },
-            onChange: function () {
-                Lampa.Storage.set('imdb_poster_cache_v11', {});
-                Lampa.Noty.show('Ключ Kinodata сохранен.');
             }
         });
     }
