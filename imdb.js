@@ -1,8 +1,8 @@
 (function () {
     'use strict';
 
-    if (window.imdb_safe_loader_v3) return;
-    window.imdb_safe_loader_v3 = true;
+    if (window.imdb_settings_loaded) return;
+    window.imdb_settings_loaded = true;
 
     // ===== 1. СТИЛИ =====
     var style = document.createElement('style');
@@ -160,13 +160,11 @@
         var view = task.view;
         var cacheKey = String(data.id);
         
-        // Берем ключ из настроек Лампы (вкладка, которую мы создадим ниже)
+        // Берем ключ из настроек
         var key = Lampa.Storage.get('imdb_omdb_key', ''); 
 
         var known = readKnownRating(cacheKey);
         if (known) { showBadge(view, known); delete inProgress[cacheKey]; return done(); }
-        
-        // Если ключа нет, просто не делаем запрос
         if (!key) { delete inProgress[cacheKey]; return done(); }
 
         var primaryType = task.type || detectType(data, null);
@@ -233,7 +231,7 @@
         nextTask();
     }
 
-    // ===== 3. БЕЗОПАСНАЯ ЗАГРУЗКА LISTENER-EXTENSIONS =====
+    // ===== 3. ЗАГРУЗКА LISTENER-EXTENSIONS =====
     function loadListenerExtensions(callback) {
         if (window.lampa_listener_extensions) { callback(); return; }
         var script = document.createElement('script');
@@ -252,7 +250,6 @@
         document.head.appendChild(script);
     }
 
-    // ===== 4. ПОДПИСКИ =====
     function subscribeToEvents() {
         Lampa.Listener.follow('card', function (e) {
             if (e.type !== 'build' || !e.object) return;
@@ -277,7 +274,6 @@
         });
     }
 
-    // ===== 5. ВСТАВКА ВНУТРИ КАРТОЧКИ =====
     function injectInside(render, rating) {
         if (!rating) return;
         var target = render.find('.full-start__pg, .full-start__status, .full-start__tags').first();
@@ -294,7 +290,6 @@
         target.before(html);
     }
 
-    // ===== 6. ОТКРЫТИЕ КАРТОЧКИ =====
     Lampa.Listener.follow('full', function (e) {
         if ((e.type === 'complite' || e.type === 'complete') && e.data && e.data.movie) {
             var mov = e.data.movie;
@@ -316,14 +311,12 @@
         }
     });
 
-    // ===== 7. ЖЕЛЕЗОБЕТОННЫЙ ИНТЕРВАЛ =====
     setInterval(function () {
         $('.card').each(function () {
             var cardEl = $(this);
             var view = cardEl.find('.card__view');
             var inst = cardEl.data('card') || this.card;
             var data = (inst && inst.data) || this.card_data || cardEl.data('item');
-            
             if (!data || !data.id) return;
             var known = readKnownRating(data.id);
             if (known) {
@@ -334,72 +327,42 @@
         });
     }, 800);
 
-    // ===== 8. ДОБАВЛЕНИЕ НАСТРОЕК В ИНТЕРФЕЙС LAMPA =====
-    function addSettings() {
-        Lampa.Settings.listener.follow('open', function (e) {
-            if (e.name === 'main') {
-                // Добавляем кнопку в главное меню настроек
-                var html = $('<div class="settings-folder" style="padding: 15px 20px; border-bottom: 1px solid rgba(255,255,255,0.1); display: flex; align-items: center; justify-content: space-between; cursor: pointer;">' +
-                    '<div style="font-size: 1.1em;">IMDb Рейтинги (OMDb)</div>' +
-                    '<div style="opacity: 0.5;">Настроить</div>' +
-                    '</div>');
-
-                html.on('click', function () {
-                    openSettingsModal();
-                });
-
-                // Вставляем нашу кнопку в конец списка настроек
-                e.body.find('.settings-folders').append(html);
+    // ===== 8. НАСТРОЙКИ ЧЕРЕЗ ОФИЦИАЛЬНЫЙ API =====
+    function initSettings() {
+        if (!Lampa.SettingsApi) return;
+        
+        Lampa.SettingsApi.addParam({
+            component: 'interface',
+            param: {
+                name: 'imdb_omdb_key',
+                type: 'input',
+                values: '',
+                default: ''
+            },
+            field: {
+                name: 'API-ключ OMDb',
+                description: 'Получите бесплатный ключ на omdbapi.com и вставьте сюда для точных рейтингов IMDb'
+            },
+            onChange: function() {
+                // При смене ключа очищаем кэш неудачных запросов, чтобы попробовать снова
+                Lampa.Noty.show('Ключ OMDb сохранен!');
+                setTimeout(function() {
+                    $('.card').each(function () {
+                        var cardEl = $(this);
+                        var inst = cardEl.data('card') || this.card;
+                        if (inst && inst.data) {
+                            var v = cardEl.find('.card__view');
+                            if (v.length) enqueue(inst.data, v, cardEl);
+                        }
+                    });
+                }, 500);
             }
         });
     }
 
-    function openSettingsModal() {
-        var currentKey = Lampa.Storage.get('imdb_omdb_key', '');
-        
-        // Создаем модальное окно
-        var modal = $('<div class="modal" style="display: flex; align-items: center; justify-content: center; position: fixed; top: 0; left: 0; width: 100%; height: 100%; background: rgba(0,0,0,0.6); z-index: 10000;">' +
-            '<div style="background: #222; padding: 20px; border-radius: 10px; width: 80%; max-width: 400px; color: #fff;">' +
-            '<h3 style="margin-top: 0; margin-bottom: 15px;">Настройки OMDb</h3>' +
-            '<p style="font-size: 0.9em; opacity: 0.8; margin-bottom: 10px;">Введите ваш API-ключ от OMDb (omdbapi.com):</p>' +
-            '<input type="text" id="imdb-omdb-input" class="simple-input" style="width: 100%; padding: 10px; margin-bottom: 20px; background: #333; border: 1px solid #555; color: #fff; border-radius: 5px;" value="' + currentKey + '" placeholder="Например: a1b2c3d4" />' +
-            '<div style="display: flex; justify-content: flex-end; gap: 10px;">' +
-            '<button class="simple-button" id="imdb-omdb-cancel" style="padding: 10px 20px; background: transparent; color: #fff; border: 1px solid #555; border-radius: 5px;">Отмена</button>' +
-            '<button class="simple-button" id="imdb-omdb-save" style="padding: 10px 20px; background: #f5c518; color: #000; border: none; border-radius: 5px; font-weight: bold;">Сохранить</button>' +
-            '</div>' +
-            '</div>' +
-            '</div>');
-
-        $('body').append(modal);
-
-        modal.find('#imdb-omdb-cancel').on('click', function () {
-            modal.remove();
-        });
-
-        modal.find('#imdb-omdb-save').on('click', function () {
-            var newKey = modal.find('#imdb-omdb-input').val().trim();
-            Lampa.Storage.set('imdb_omdb_key', newKey);
-            Lampa.Noty.show('Ключ OMDb сохранен!');
-            modal.remove();
-            
-            // Принудительно обновляем постеры
-            setTimeout(function() {
-                $('.card').each(function () {
-                    var cardEl = $(this);
-                    var inst = cardEl.data('card') || this.card;
-                    if (inst && inst.data) {
-                        var v = cardEl.find('.card__view');
-                        if (v.length) enqueue(inst.data, v, cardEl);
-                    }
-                });
-            }, 500);
-        });
-    }
-
-    // ===== 9. ЗАПУСК ВСЕГО =====
     function start() {
         loadListenerExtensions(subscribeToEvents);
-        addSettings();
+        initSettings();
         
         setTimeout(function() {
             $('.card').each(function() {
