@@ -1,8 +1,8 @@
 (function () {
     'use strict';
 
-    if (window.imdb_settings_v4_loaded) return;
-    window.imdb_settings_v4_loaded = true;
+    if (window.imdb_safe_loader_v4) return;
+    window.imdb_safe_loader_v4 = true;
 
     // ===== 1. СТИЛИ =====
     var style = document.createElement('style');
@@ -160,7 +160,6 @@
         var view = task.view;
         var cacheKey = String(data.id);
         
-        // Берем ключ из настроек
         var key = Lampa.Storage.get('imdb_omdb_key', ''); 
 
         var known = readKnownRating(cacheKey);
@@ -231,7 +230,7 @@
         nextTask();
     }
 
-    // ===== 3. ЗАГРУЗКА LISTENER-EXTENSIONS =====
+    // ===== 3. БЕЗОПАСНАЯ ЗАГРУЗКА LISTENER-EXTENSIONS =====
     function loadListenerExtensions(callback) {
         if (window.lampa_listener_extensions) { callback(); return; }
         var script = document.createElement('script');
@@ -250,6 +249,7 @@
         document.head.appendChild(script);
     }
 
+    // ===== 4. ПОДПИСКИ =====
     function subscribeToEvents() {
         Lampa.Listener.follow('card', function (e) {
             if (e.type !== 'build' || !e.object) return;
@@ -274,6 +274,7 @@
         });
     }
 
+    // ===== 5. ВСТАВКА ВНУТРИ КАРТОЧКИ =====
     function injectInside(render, rating) {
         if (!rating) return;
         var target = render.find('.full-start__pg, .full-start__status, .full-start__tags').first();
@@ -290,6 +291,7 @@
         target.before(html);
     }
 
+    // ===== 6. ОТКРЫТИЕ КАРТОЧКИ =====
     Lampa.Listener.follow('full', function (e) {
         if ((e.type === 'complite' || e.type === 'complete') && e.data && e.data.movie) {
             var mov = e.data.movie;
@@ -311,12 +313,14 @@
         }
     });
 
+    // ===== 7. ЖЕЛЕЗОБЕТОННЫЙ ИНТЕРВАЛ =====
     setInterval(function () {
         $('.card').each(function () {
             var cardEl = $(this);
             var view = cardEl.find('.card__view');
             var inst = cardEl.data('card') || this.card;
             var data = (inst && inst.data) || this.card_data || cardEl.data('item');
+            
             if (!data || !data.id) return;
             var known = readKnownRating(data.id);
             if (known) {
@@ -327,34 +331,34 @@
         });
     }, 800);
 
-    // ===== 4. НАСТРОЙКИ ЧЕРЕЗ ОФИЦИАЛЬНЫЙ API (С СОЗДАНИЕМ КОМПОНЕНТА) =====
-    function initSettings() {
-        if (!Lampa.SettingsApi) {
-            console.log('IMDb Poster: SettingsApi not found');
-            return;
-        }
+    // ===== 8. ОФИЦИАЛЬНЫЕ НАСТРОЙКИ LAMPA =====
+    function addSettings() {
+        if (!Lampa.SettingsApi) return; // Защита для очень старых версий
 
-        // 1. Создаем свой раздел в настройках
         Lampa.SettingsApi.addComponent({
-            component: 'imdb_ratings_plugin',
+            component: 'imdb_omdb_settings',
             name: 'IMDb Рейтинги',
-            icon: '<svg width="44" height="44" viewBox="0 0 24 24"><path fill="currentColor" d="M14.16 8.65v6.7h-1.7v-6.7h1.7zM5.94 8.65h-1.8v6.7h3.2v-1.65H5.94v-5.05zm10.49 0h-1.44v6.7h1.44v-6.7zm-5.2 0h-1.35l-1.12 3.82-1.1-3.82H6.3l1.56 5.06v1.64h1.7V13.7l1.67-5.05zM18.28 8.65h-1.74v6.7h1.74c1.12 0 1.8-.7 1.8-1.72v-3.26c0-1.02-.68-1.72-1.8-1.72zm.1 4.98h-.14v-3.33h.14c.2 0 .3.13.3.38v2.57c0 .25-.1.38-.3.38z"/></svg>'
+            icon: '<svg viewBox="0 0 24 24"><path fill="currentColor" d="M14.16 8.65v6.7h-1.7v-6.7h1.7zM5.94 8.65h-1.8v6.7h3.2v-1.65H5.94v-5.05zm10.49 0h-1.44v6.7h1.44v-6.7zm-5.2 0h-1.35l-1.12 3.82-1.1-3.82H6.3l1.56 5.06v1.64h1.7V13.7l1.67-5.05zM18.28 8.65h-1.74v6.7h1.74c1.12 0 1.8-.7 1.8-1.72v-3.26c0-1.02-.68-1.72-1.8-1.72zm.1 4.98h-.14v-3.33h.14c.2 0 .3.13.3.38v2.57c0 .25-.1.38-.3.38z"/></svg>'
         });
 
-        // 2. Добавляем параметр (поле ввода) в этот раздел
         Lampa.SettingsApi.addParam({
-            component: 'imdb_ratings_plugin',
+            component: 'imdb_omdb_settings',
             param: {
                 name: 'imdb_omdb_key',
                 type: 'input',
+                values: '',
                 default: ''
             },
             field: {
                 name: 'API-ключ OMDb',
-                description: 'Получите бесплатный ключ на omdbapi.com и вставьте сюда'
+                description: 'Введите ваш ключ с omdbapi.com'
             },
-            onChange: function() {
-                Lampa.Noty.show('Ключ OMDb сохранен!');
+            onChange: function () {
+                // Очищаем кэш при смене ключа
+                Lampa.Storage.set('imdb_poster_cache_v11', {});
+                Lampa.Noty.show('Ключ сохранен. Кэш рейтингов очищен.');
+                
+                // Перерисовываем текущие карточки
                 setTimeout(function() {
                     $('.card').each(function () {
                         var cardEl = $(this);
@@ -369,9 +373,10 @@
         });
     }
 
+    // ===== 9. ЗАПУСК ВСЕГО =====
     function start() {
         loadListenerExtensions(subscribeToEvents);
-        initSettings();
+        addSettings();
         
         setTimeout(function() {
             $('.card').each(function() {
