@@ -1,10 +1,9 @@
 (function () {
     'use strict';
 
-    if (window.imdb_safe_loader_v30) return;
-    window.imdb_safe_loader_v30 = true;
+    if (window.imdb_safe_loader_v31) return;
+    window.imdb_safe_loader_v31 = true;
 
-    // ===== 1. СТИЛИ =====
     var style = document.createElement('style');
     style.textContent = `
         .card__vote { display: none !important; }
@@ -45,7 +44,6 @@
     var busy = false;
     var inProgress = {};
 
-    // ===== 2. БАЗОВЫЕ ФУНКЦИИ =====
     function showBadge(view, rating) {
         if (!rating || rating === 'N/A' || rating === '0.0' || !view || !view.length) return;
         var existing = view.find('.imdb-poster-badge');
@@ -161,9 +159,8 @@
         var view = task.view;
         var cacheKey = String(data.id);
         
-        // Берем ключ из настроек. Если его нет — просто выходим, не ломая приложение.
         var key = Lampa.Storage.get('imdb_omdb_key', ''); 
-        
+
         if (!key || key === 'ВАШ_КЛЮЧ') { 
             delete inProgress[cacheKey]; 
             return done(); 
@@ -181,6 +178,16 @@
         function queryOmdbById(imdbId, onSuccess, onFail) {
             if (!imdbId) return onFail();
             var q = '?' + 'apikey=' + encodeURIComponent(key) + '&i=' + encodeURIComponent(imdbId);
+            getJson('https://' + host + '/' + q, function (res) {
+                if (res && res.imdbRating && res.imdbRating !== 'N/A') onSuccess(res.imdbRating);
+                else onFail();
+            }, onFail);
+        }
+
+        // Функция поиска по названию в OMDb (если TMDB не дал ID)
+        function queryOmdbByTitle(title, year, onSuccess, onFail) {
+            if (!title) return onFail();
+            var q = '?' + 'apikey=' + encodeURIComponent(key) + '&t=' + encodeURIComponent(title) + (year ? '&y=' + year : '');
             getJson('https://' + host + '/' + q, function (res) {
                 if (res && res.imdbRating && res.imdbRating !== 'N/A') onSuccess(res.imdbRating);
                 else onFail();
@@ -220,7 +227,18 @@
                 tryType(primaryType, function () { tryType(secondaryType, finish); });
             });
         } else {
-            tryType(primaryType, function () { tryType(secondaryType, finish); });
+            tryType(primaryType, function () { 
+                tryType(secondaryType, function () {
+                    // ===== ФИНАЛЬНЫЙ ШАНС: ПОИСК В OMDb ПО ОРИГИНАЛЬНОМУ НАЗВАНИЮ =====
+                    var origTitle = data.original_title || data.original_name || data.title || data.name;
+                    var year = parseInt((data.release_date || data.first_air_date || '').substring(0, 4));
+                    
+                    queryOmdbByTitle(origTitle, year, function(rating) {
+                        if (rating) applyAndSave(cacheKey, rating);
+                        finish();
+                    }, finish);
+                }); 
+            });
         }
     }
 
@@ -236,7 +254,6 @@
         nextTask();
     }
 
-    // ===== 3. БЕЗОПАСНАЯ ЗАГРУЗКА LISTENER-EXTENSIONS =====
     function loadListenerExtensions(callback) {
         if (window.lampa_listener_extensions) { callback(); return; }
         var script = document.createElement('script');
@@ -255,7 +272,6 @@
         document.head.appendChild(script);
     }
 
-    // ===== 4. ПОДПИСКИ =====
     function subscribeToEvents() {
         Lampa.Listener.follow('card', function (e) {
             if (e.type !== 'build' || !e.object) return;
@@ -280,7 +296,6 @@
         });
     }
 
-    // ===== 5. ВСТАВКА ВНУТРИ КАРТОЧКИ =====
     function injectInside(render, rating) {
         if (!rating) return;
         var target = render.find('.full-start__pg, .full-start__status, .full-start__tags').first();
@@ -297,7 +312,6 @@
         target.before(html);
     }
 
-    // ===== 6. ОТКРЫТИЕ КАРТОЧКИ =====
     Lampa.Listener.follow('full', function (e) {
         if ((e.type === 'complite' || e.type === 'complete') && e.data && e.data.movie) {
             var mov = e.data.movie;
@@ -319,7 +333,6 @@
         }
     });
 
-    // ===== 7. ЖЕЛЕЗОБЕТОННЫЙ ИНТЕРВАЛ =====
     setInterval(function () {
         $('.card').each(function () {
             var cardEl = $(this);
@@ -337,7 +350,6 @@
         });
     }, 800);
 
-    // ===== 8. ОФИЦИАЛЬНЫЕ НАСТРОЙКИ LAMPA =====
     function addSettings() {
         if (!Lampa.SettingsApi) return;
 
@@ -358,7 +370,6 @@
         });
     }
 
-    // ===== 9. ЗАПУСК =====
     function start() {
         loadListenerExtensions(subscribeToEvents);
         addSettings();
